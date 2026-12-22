@@ -662,7 +662,7 @@ function fromRow(t,x,old){
  if(t==='ordenes')return{...x.data,id:x.id,om:x.om,tag:x.tag,tecnicos:x.tecnicos,estado:x.estado,_del:x.eliminado?1:0};
  if(t==='docs'){const d={...x.data,id:x.id,estado:x.estado,_del:x.eliminado?1:0};if(d.fotos)d.fotos=d.fotos.map(f=>({...f,src:old?.fotos?.find(o=>o.path&&o.path===f.path)?.src||null}));return d}
  if(t==='personal')return{id:x.id,ficha:x.ficha||'',nombre:x.nombre,puesto:x.puesto||'',area:x.area||'',especialidad:x.especialidad||'',rol:x.rol,firma:x.firma,_del:x.activo?0:1};
- if(t==='activos')return{id:x.id,nivel:x.nivel,idEq:x.id_equipo||'',codigo:x.codigo,nombre:x.nombre||'',padre_id:x.padre_id,clase:x.clase||'',tipo:x.tipo||'',fabricante:x.fabricante||'',modelo:x.modelo||'',criticidad:x.criticidad||'',producto:x.producto||'',sistema:x.data?.sistema||''};
+ if(t==='activos')return{id:x.id,nivel:x.nivel,idEq:x.id_equipo||'',codigo:x.codigo,nombre:x.nombre||'',padre_id:x.padre_id,clase:x.clase||'',tipo:x.tipo||'',fabricante:x.fabricante||'',modelo:x.modelo||'',criticidad:x.criticidad||'',producto:x.producto||'',sistema:x.data?.sistema||'',_ts:x.updated_at};
  if(t==='materiales')return{id:x.id,codigo:x.codigo||'',desc:x.descripcion,um:x.um||'',cat:x.categoria||''}}
 const dataURLtoBlob=u=>fetch(u).then(r=>r.blob());
 const blobToData=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
@@ -681,20 +681,32 @@ const Cloud={busy:false,timer:null,
   Object.assign(c,{empresa:data.nombre,ruc:data.ruc||'',logo:data.logo,codigo:data.codigo},data.config||{});save('config')},
  async upFotos(col,r){for(const[i,f]of(r.fotos||[]).entries()){if(f.path||!f.src||!f.src.startsWith('data:'))continue;const path=`${PROFILE.empresa_id}/${r.id}_${i}_${uid()}.jpg`;
   const{error}=await SB.storage.from('fotos').upload(path,await dataURLtoBlob(f.src),{contentType:'image/jpeg',upsert:false});if(error)throw error;f.path=path}},
- async push(){let n=0;
+ dedupe(){// TAG repetido: uno pendiente (creado aquí) y otro ya en la nube con otro id. Gana el más reciente; el resto se descarta.
+  const A=S.activos,clean={};for(const a of A)if(!a._del&&!isDirty('activos',a))clean[norm(a.codigo)]=a;let n=0;
+  for(const d of A.filter(a=>!a._del&&isDirty('activos',a))){const t=clean[norm(d.codigo)];if(!t||t===d||t.id===d.id)continue;
+   if((+d.actualizado||0)>Date.parse(t._ts||0)){const{id,_ts,...rest}=d;Object.assign(t,rest,{id:t.id,_ts:t._ts});t._d=1}
+   A.forEach(r=>{if(r.padre_id===d.id)r.padre_id=t.id});d._dup=1;n++}
+  if(n){S.activos=A.filter(a=>!a._dup);DB.set('activos',S.activos);buildEqIndex()}return n},
+ async push(){let n=0;this.fail=0;this.dedupe();
   for(const col of ['personal','activos','materiales','ordenes',...DOCS]){if(!canW(col))continue;let dirty=S[col].filter(r=>isDirty(col,r));if(!dirty.length)continue;
+   if(col==='activos')dirty.sort((a,b)=>(+a.nivel||0)-(+b.nivel||0)); // padres antes que hijos
    if(NODEL.includes(col)){const dl=dirty.filter(r=>r._del);if(dl.length){const{error}=await SB.from(col).delete().in('id',dl.map(r=>r.id));if(!error){S[col]=S[col].filter(r=>!dl.includes(r));dl.forEach(r=>delete H[col+':'+r.id])}}dirty=dirty.filter(r=>!r._del);if(!dirty.length){save(col);continue}}
    if(DOCS.includes(col))for(const r of dirty){try{await this.upFotos(col,r)}catch(e){console.warn('foto',e)}}
    for(let i=0;i<dirty.length;i+=300){const part=dirty.slice(i,i+300);const rows=part.map(r=>toRow(col,r));
     const{error}=await SB.from(TB[col]).upsert(rows,{onConflict:'id'});
-    if(error){console.warn(col,error);if(/row-level security|permission/i.test(error.message)){part.forEach(r=>{r._d=0;H[col+':'+r.id]=rh(col,r)});toast('Sin permiso para guardar '+col+' en la nube')}continue}
+    if(error&&col==='activos'&&error.code==='23503'){// padre aún no está en la nube: se sube sin padre y se completa en la siguiente vuelta
+     const r2=await SB.from('activos').upsert(rows.map(x=>({...x,padre_id:null})),{onConflict:'id'});if(!r2.error){this.again=1;n+=part.length;continue}}
+    if(error){console.warn(col,error);if(/row-level security|permission/i.test(error.message)){part.forEach(r=>{r._d=0;H[col+':'+r.id]=rh(col,r)});toast('Sin permiso para guardar '+col+' en la nube')}else{this.fail+=part.length;this.lastErr=col+': '+error.message}continue}
     part.forEach(r=>{r._d=0;H[col+':'+r.id]=rh(col,r)});n+=part.length}
    save(col)}
   await this.pushEmpresa();DB.set('hash',H);return n},
  async pull(full){const since=S.config.sync||(S.config.sync={});let changed=0;const oms=new Set();
   for(const t of PULL){let from=full?'1970-01-01':since[t]||'1970-01-01';for(let page=0;page<20;page++){
     const{data,error}=await SB.from(t).select('*').gt('updated_at',from).order('updated_at').limit(1000);if(error)throw error;if(!data.length)break;
-    for(const x of data){const col=t==='docs'?x.tipo:t;const arr=S[col];const i=arr.findIndex(r=>r.id===x.id);const old=i>=0?arr[i]:null;if(old&&canW(col)&&isDirty(col,old))continue;
+    for(const x of data){const col=t==='docs'?x.tipo:t;const arr=S[col];let i=arr.findIndex(r=>r.id===x.id),force=0;
+     if(i<0&&t==='activos'){const j=arr.findIndex(r=>!r._del&&norm(r.codigo)===norm(x.codigo));if(j>=0){// mismo TAG creado en otro equipo: se une con el de la nube
+       const oid=arr[j].id;arr.forEach(r=>{if(r.padre_id===oid){r.padre_id=x.id}});const keep=isDirty(col,arr[j])&&(+arr[j].actualizado||0)>Date.parse(x.updated_at||0);arr[j].id=x.id;delete H[col+':'+oid];this.again=1;
+       if(keep){arr[j]._d=1;changed++;continue}i=j;force=1}}const old=i>=0?arr[i]:null;if(old&&!force&&canW(col)&&isDirty(col,old))continue;
      const nr=fromRow(t,x,old);if(i>=0)arr[i]=nr;else arr.push(nr);H[col+':'+nr.id]=rh(col,nr);changed++;if(col==='avances'&&x.om)oms.add(x.om)}
     from=data.at(-1).updated_at;since[t]=from;if(data.length<1000)break}}
   if(changed){COLS.forEach(k=>DB.set(k,S[k]));DB.set('hash',H);buildEqIndex()}DB.set('config',S.config);
@@ -702,8 +714,8 @@ const Cloud={busy:false,timer:null,
   this.fetchFotos();return changed},
  async fetchFotos(){for(const col of DOCS)for(const r of S[col])for(const f of(r.fotos||[]))if(f.path&&!f.src){try{const{data}=await SB.storage.from('fotos').download(f.path);if(data){f.src=await blobToData(data);DB.set(col,S[col])}}catch(_){}}},
  async sync(manual){if(!this.on()||this.busy)return;if(!navigator.onLine){setSync('Sin conexión · guardado en el teléfono');return}this.busy=true;setSync('Sincronizando…');
-  try{const up=await this.push();await this.pullEmpresa();const down=await this.pull();S.config.lastSync=new Date().toLocaleString('es-PE');DB.set('config',S.config);setSync('Sincronizado '+new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}));
-   if(manual)toast(`Sincronizado: ${up} enviados, ${down} recibidos`);if(down&&!EDIT)route()}
+  try{this.again=0;let up=await this.push();await this.pullEmpresa();const down=await this.pull();if(this.again){this.again=0;up+=await this.push()}S.config.lastSync=new Date().toLocaleString('es-PE');DB.set('config',S.config);const hh=new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});setSync(this.fail?`⚠ ${this.fail} registros sin subir · ${hh}`:'Sincronizado '+hh);
+   if(manual)toast(this.fail?`Atención: ${this.fail} registros no se pudieron subir (${this.lastErr})`:`Sincronizado: ${up} enviados, ${down} recibidos`);if(down&&!EDIT)route()}
   catch(e){console.warn(e);setSync('Error de sincronización · reintentará');if(manual)toast('No se pudo sincronizar: '+(e.message||e))}finally{this.busy=false}},
  live(){if(this.ch)return;this.ch=SB.channel('cambios').on('postgres_changes',{event:'*',schema:'public',table:'docs'},()=>this.soon()).on('postgres_changes',{event:'*',schema:'public',table:'ordenes'},()=>this.soon()).subscribe()},
  async logout(){try{await SB.auth.signOut()}catch(_){}localStorage.removeItem('mantto_prof');PROFILE=null;
