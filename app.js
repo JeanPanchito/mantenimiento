@@ -15,7 +15,8 @@ function setP(o,p,v){const ks=p.split('.');let a=o;ks.slice(0,-1).forEach((k,i)=
 const DB={db:null,mem:{},
  open(){return new Promise(r=>{try{const q=indexedDB.open('mantto',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>{this.db=q.result;r()};q.onerror=()=>r()}catch(e){r()}})},
  get(k){return new Promise(r=>{if(!this.db)return r(this.mem[k]);try{const q=this.db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(undefined)}catch(e){r(this.mem[k])}})},
- set(k,v){this.mem[k]=v;if(!this.db)return;try{this.db.transaction('kv','readwrite').objectStore('kv').put(v,k)}catch(e){console.warn(e)}}};
+ set(k,v){this.mem[k]=v;return new Promise(r=>{if(!this.db)return r(false);const mal=e=>{console.warn('guardar',k,e);if(!this.av){this.av=1;setTimeout(()=>this.av=0,15000);toast('⚠ No se pudo guardar en el teléfono. Libere espacio y no cierre la app.')}r(false)};
+  try{const t=this.db.transaction('kv','readwrite');t.oncomplete=()=>r(true);t.onabort=()=>mal(t.error);t.objectStore('kv').put(v,k)}catch(e){mal(e)}})}};
 
 const COLS=['config','personal','activos','ordenes','avances','reportes','alin','pedidos','tarjetas','sobre','materiales'];
 const DOCS=['avances','reportes','alin','pedidos','tarjetas','sobre'];
@@ -24,7 +25,15 @@ const TEXTOS=[['centro','Centro / sede (cabecera de reportes)','PLANTA PRINCIPAL
 const DEF={
  config:()=>({...Object.fromEntries(TEXTOS.map(t=>[t[0],t[2]])),empresa:'',ruc:'',logo:null,me:'',sync:{},delq:[]}),
  personal:()=>[],activos:()=>[],ordenes:()=>[],avances:()=>[],reportes:()=>[],alin:()=>[],pedidos:()=>[],tarjetas:()=>[],sobre:()=>[],materiales:()=>[]};
-const save=k=>{DB.set(k,S[k]);if(typeof Cloud!=='undefined')Cloud.soon()};
+const save=k=>{if(PS===k){clearTimeout(PT);PS=null}const n=JN;const pr=DB.set(k,S[k]).then(ok=>{if(ok&&n===JN){try{localStorage.removeItem('mantto_diario')}catch(_){}JR=null;if(!PS)setSaved()}return ok});if(typeof Cloud!=='undefined')Cloud.soon();return pr};
+/* Autoguardado: lo escrito va al instante a un diario de respaldo y, 0,4 s después, a la base del teléfono */
+let PS=null,PT=0,JR=null,JN=0;
+function flush(){if(PS)return save(PS);return Promise.resolve(true)}
+function later(col){if(PS&&PS!==col)flush();PS=col;clearTimeout(PT);PT=setTimeout(flush,400)}
+function diario(col,id,k,v){JN++;if(!JR||JR.id!==id)JR={col,id,ch:{}};JR.ch[k]=v;try{localStorage.setItem('mantto_diario',JSON.stringify(JR))}catch(_){}}
+function recuperaDiario(){try{const j=JSON.parse(localStorage.getItem('mantto_diario')||'null');if(!j)return;const d=S[j.col]?.find(r=>r.id===j.id);if(d){for(const k in j.ch)setP(d,k,j.ch[k]);touch(d);DB.set(j.col,S[j.col]).then(ok=>ok&&localStorage.removeItem('mantto_diario'))}}catch(_){}}
+function setSaved(t){const e=$('#sv');if(e)e.textContent=t||'✓ Guardado '+new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'})}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush()});addEventListener('pagehide',()=>flush());
 const touch=r=>{r.actualizado=Date.now();r._d=1;return r};
 const live=k=>S[k].filter(r=>!r._del);
 
@@ -202,17 +211,37 @@ function pickOM(cb){const ab=misOM().filter(o=>o.estado!=='Cerrada');const m=mod
  m.onclick=e=>{const a=e.target.dataset.a;if(a==='y'){const o=S.ordenes.find(x=>x.id===$('select',m).value);cb(o||null)}if(a)m.remove()}}
 
 /* ===== Editor genérico ===== */
-function openEditor(col,id){const d=S[col].find(x=>x.id===id);if(!d){EDIT=null;return vList(col)}EDIT={col,id};window.scrollTo(0,0);
+const bloq=(col,d)=>d.estado==='aprobado'||(d.estado==='enviado'&&!isSup(me()));
+function redraw(col,d){if(EDIT?.id===d.id)openEditor(col,d.id,true)}
+function openEditor(col,id,keep){flush();const d=S[col].find(x=>x.id===id&&!x._del);if(!d){EDIT=null;return vList(col)}EDIT={col,id};
+ const y=scrollY,ae=document.activeElement,fk=keep&&ae?.closest?.('#ed')?ae.dataset.b:null,ss=fk&&ae.selectionStart!=null?[ae.selectionStart,ae.selectionEnd]:null,dt=keep&&!!$('#ed details[open]');
  const body={avances:edAV,reportes:edRC,alin:edAL,pedidos:edPM,tarjetas:edTC,sobre:edST}[col](d);
- app().innerHTML=`<div class="row"><button id="back">‹ Volver</button><span class="pill ${esc(d.estado)}">${esc(d.estado)}</span></div><h2 style="margin-top:10px">${esc(LABEL[col][1])}</h2><div id="ed">${body}</div>
+ app().innerHTML=`<div class="row"><button id="back">‹ Volver</button><span class="pill ${esc(d.estado)}">${esc(d.estado)}</span><span class="mut" id="sv">Se guarda solo</span></div><h2 style="margin-top:10px">${esc(LABEL[col][1])}</h2>${avisos(col,d)}<div id="ed">${body}</div>
  <div class="bar">${actions(col,d)}</div>`;
  app().onclick=null;
- $('#back').onclick=()=>{EDIT=null;vList(col)};
+ $('#back').onclick=()=>{flush();EDIT=null;vList(col)};
  const ed=$('#ed');
- ed.addEventListener('input',e=>{const k=e.target.dataset.b;if(!k)return;let v=e.target.type==='checkbox'?e.target.checked:e.target.value;setP(d,k,v);d.actualizado=Date.now();clearTimeout(openEditor.t);openEditor.t=setTimeout(()=>save(col),400);if(e.target.dataset.live)liveCalc(col,d)});
- ed.addEventListener('change',e=>{if(e.target.dataset.b)save(col)});
+ if(bloq(col,d)){ed.addEventListener('click',e=>{if(e.target.closest('.sig')){e.stopImmediatePropagation();toast('Documento bloqueado. Use los botones de abajo para corregirlo.')}},true)}
+ ed.addEventListener('input',e=>{const k=e.target.dataset.b;if(!k||bloq(col,d))return;let v=e.target.type==='checkbox'?e.target.checked:e.target.value;setP(d,k,v);d.actualizado=Date.now();diario(col,d.id,k,v);setSaved('Guardando…');later(col);if(e.target.dataset.live)liveCalc(col,d)});
+ ed.addEventListener('change',e=>{if(e.target.dataset.b&&!bloq(col,d))save(col)});
  hook(col,d,ed);liveCalc(col,d);
- $('.bar').onclick=e=>{const a=e.target.dataset.a;if(a)docAction(a,col,d)}}
+ if(bloq(col,d))$$('input,select,textarea,button',ed).forEach(i=>i.disabled=true);
+ const vc=$('#verCopia');if(vc)vc.onclick=()=>verCopias(col,d);
+ $('.bar').onclick=e=>{const a=e.target.dataset.a;if(a)docAction(a,col,d)};
+ if(dt){const x=$('details',ed);if(x)x.open=true}
+ if(!keep)return window.scrollTo(0,0);
+ if(fk){const i=$$('[data-b]',ed).find(i=>i.dataset.b===fk);if(i&&!i.disabled){i.focus({preventScroll:true});if(ss)try{i.setSelectionRange(...ss)}catch(_){}}}window.scrollTo(0,y)}
+/* Explica en qué estado está el documento y a quién le toca */
+function avisos(col,d){const sup=isSup(me());let t='';if(['avances','reportes','alin','pedidos'].includes(col)){
+  if(d.estado==='borrador')t=sup?'<b>Borrador.</b> Se guarda solo. El técnico todavía no lo envía a revisión.':'<b>Borrador.</b> Se guarda solo mientras escribe. Cuando termine, toque <b>Enviar al supervisor</b>.';
+  if(d.estado==='enviado')t=sup?'<b>Por revisar.</b> Puede corregir cualquier dato; se guarda solo. Con <b>Dar V°B°</b> lo firma y lo cierra con sus cambios, o puede devolverlo al técnico.':'<b>Enviado al supervisor.</b> Está en revisión y no se puede editar. Si le falta algo, toque <b>Corregir</b> y vuelva a enviarlo.';
+  if(d.estado==='aprobado')t='<b>Aprobado con V°B°.</b> Está cerrado.'+(sup?' Para cambiar algo toque <b>Reabrir</b>.':'')}
+ const nota=d.nota?.t&&d.estado==='borrador'?`<div class="card" style="border-color:var(--acc)"><b>Observación de ${esc(d.nota.por||'supervisor')}</b> · <span class="mut">${esc(d.nota.f||'')}</span><div style="white-space:pre-wrap">${esc(d.nota.t)}</div></div>`:'';
+ const cp=COP.some(c=>c.k===col+':'+d.id)?'<div class="card row"><span style="flex:1">Dos personas editaron este documento a la vez. El texto que no quedó está guardado en este teléfono.</span><button id="verCopia">Ver texto</button></div>':'';
+ return (t?`<div class="card">${t}</div>`:'')+nota+cp}
+let COP=[];
+function verCopias(col,d){const k=col+':'+d.id,m=modal(`<h3 style="margin-top:0">Texto guardado de la otra edición</h3>${COP.filter(c=>c.k===k).map(c=>`<p class="mut">${esc(c.f)}</p>${c.it.map(x=>`<label>${esc(x.c)}<textarea readonly rows="4">${esc(x.v)}</textarea></label>`).join('')}`).join('')}<div class="row" style="margin-top:10px"><button data-a="x" class="p">Cerrar</button><button data-a="d" class="d">Descartar</button></div>`);
+ m.onclick=e=>{const a=e.target.dataset.a;if(a==='d'){COP=COP.filter(c=>c.k!==k);DB.set('copias',COP);redraw(col,d)}if(a)m.remove()}}
 const F=(lbl,k,d,o={})=>`<label${o.full?' style="grid-column:1/-1"':''}>${lbl}${o.ta?`<textarea data-b="${k}" rows="${o.rows||4}" placeholder="${esc(o.ph||'')}">${esc(getP(d,k))}</textarea>`:o.sel?`<select data-b="${k}">${o.sel.map(x=>`<option${x===getP(d,k)?' selected':''}>${esc(x)}</option>`).join('')}</select>`:`<${o.wrap?'div':'span'}${o.wrap?'':' style="display:contents"'}><input data-b="${k}" value="${esc(getP(d,k))}" type="${o.type||'text'}" ${o.ro?'readonly':''} ${o.im?`inputmode="${o.im}"`:''} ${o.id?`id="${o.id}"`:''} ${o.live?'data-live="1"':''} autocomplete="off" placeholder="${esc(o.ph||'')}"></${o.wrap?'div':'span'}>`}</label>`;
 const PRIOS=['ALTA','MEDIA','BAJA','EMERGENCIA'];
 function hdrFields(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('N° Permiso','permiso',d)}${F('Fecha inicio','fi',d,{type:'date'})}${F('Fecha fin','ff',d,{type:'date'})}${F('Descripción de la orden','desc',d,{full:1})}${F('Unidad','unidad',d,{id:'funi'})}${F('Tipo de equipo','tipoEq',d,{id:'ftipo'})}${F('Prioridad','prioridad',d,{sel:PRIOS})}${F('Rec. Ingeniería','recIng',d)}
@@ -224,30 +253,44 @@ function hookHdr(d,ed,col){const fill=tag=>{const x=eq(tag);if(!x)return;d.unida
 function persTable(d){return `<div class="card"><h3 style="margin-top:0">Personal técnico</h3><div class="scroll"><table><tr><th>Fecha</th><th>Ficha</th><th>Apellidos y nombres</th><th>Horas</th><th>Firma</th><th></th></tr>
  ${d.personal.map((p,i)=>`<tr><td><input type="date" data-b="personal.${i}.fecha" value="${esc(p.fecha)}"></td><td><input data-b="personal.${i}.ficha" value="${esc(p.ficha)}" inputmode="numeric" data-fi="${i}"></td><td style="min-width:180px"><input data-b="personal.${i}.nombre" value="${esc(p.nombre)}" style="text-align:left"></td><td><input data-b="personal.${i}.horas" value="${esc(p.horas)}" inputmode="decimal"></td><td style="min-width:110px">${sigBox(p.firma,`data-sigp="${i}"`,'Firmar')}</td><td><button class="s d" data-rmp="${i}" aria-label="Quitar">✕</button></td></tr>`).join('')}</table></div>
  <div class="row" style="margin-top:8px"><select id="addP" style="max-width:340px">${optsP(S.personal,'','+ agregar persona')}</select></div></div>`}
-function hookPers(col,d,ed){ed.addEventListener('click',async e=>{const s=e.target.closest('[data-sigp]');if(s){const i=+s.dataset.sigp,p=d.personal[i],pp=P(p.ficha);const v=await sigModal('Firma de '+(p.nombre||'técnico'),pp?.firma);if(v){p.firma=v;save(col);openEditor(col,d.id)}}
-  const r=e.target.dataset.rmp;if(r!=null){d.personal.splice(+r,1);save(col);openEditor(col,d.id)}});
- const a=$('#addP',ed);if(a)a.onchange=()=>{const p=P(a.value);if(p){d.personal.push({fecha:d.fi||today(),ficha:p.ficha,nombre:p.nombre,horas:'',firma:null});save(col);openEditor(col,d.id)}};
- ed.addEventListener('change',e=>{const i=e.target.dataset.fi;if(i!=null){const p=P(e.target.value);if(p){d.personal[i].nombre=p.nombre;save(col);openEditor(col,d.id)}}})}
+const idp=p=>[p.ficha,p.nombre,p.fecha].join('|');
+function hookPers(col,d,ed){ed.addEventListener('click',async e=>{const s=e.target.closest('[data-sigp]');if(s){const i=+s.dataset.sigp,p=d.personal[i],k0=idp(p),pp=P(p.ficha);const v=await sigModal('Firma de '+(p.nombre||'técnico'),pp?.firma);if(v){const q=d.personal.includes(p)&&idp(p)===k0?p:d.personal.find(x=>idp(x)===k0);if(!q)return toast('Esa persona ya no está en la lista');q.firma=v;d.actualizado=Date.now();save(col);redraw(col,d)}}
+  const r=e.target.dataset.rmp;if(r!=null){d.personal.splice(+r,1);save(col);redraw(col,d)}});
+ const a=$('#addP',ed);if(a)a.onchange=()=>{const p=P(a.value);if(p){d.personal.push({fecha:d.fi||today(),ficha:p.ficha,nombre:p.nombre,horas:'',firma:null});save(col);redraw(col,d)}};
+ ed.addEventListener('change',e=>{const i=e.target.dataset.fi;if(i!=null){const p=P(e.target.value);if(p){d.personal[i].nombre=p.nombre;save(col);redraw(col,d)}}})}
 
 /* --- Avance diario --- */
 function edAV(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('Fecha','fecha',d,{type:'date'})}${F('Descripción de la orden','desc',d,{full:1})}
  <label>% de avance acumulado<input data-b="pct" value="${esc(d.pct)}" type="number" min="0" max="100" inputmode="numeric" placeholder="0 a 100"></label>${F('Estado del trabajo','estadoOM',d,{sel:['En ejecución','Paralizada','Terminada']})}</div>
  ${persTable(d)}<div class="card grid">${F('Actividades realizadas hoy','actividades',d,{ta:1,full:1,rows:6,ph:'- Desmontaje de acoplamiento\n- …'})}${F('Pendientes / observaciones para el siguiente turno','pendientes',d,{ta:1,full:1,ph:'Ej. Falta rodamiento lado libre, en espera de almacén'})}</div>
- <div class="card"><h3 style="margin-top:0">Fotos del día</h3><div class="photos">${d.fotos.map((f,i)=>`<div><img src="${esc(f.src)}" alt="foto ${i+1}"><button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
+ <div class="card"><h3 style="margin-top:0">Fotos del día</h3><div class="photos">${d.fotos.map((f,i)=>`<div>${fotoImg(f,i)}<button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
  ${d.estado==='aprobado'&&d.firmaSup?`<div class="card"><b>V°B° del supervisor</b> · ${esc(d.supN||supName(d))} · ${esc(d.aprobado||'')}<div class="sig" style="cursor:default;margin-top:6px"><img alt="firma" src="${esc(d.firmaSup)}"></div></div>`:''}
  <p class="mut">Al guardar, el % y el estado se reflejan en la OM del programa. El reporte final toma estos avances automáticamente.</p>`}
 
 /* --- Reporte correctivo --- */
 function edRC(d){const av=avOf(d.om),n=av.length,nw=av.filter(a=>!(d.avIds||[]).includes(a.id)).length;return (n?`<div class="card row"><span style="flex:1">Esta OM tiene <b>${n} avance(s) diario(s)</b>${nw?` · <b style="color:var(--acc)">${nw} nuevo(s) sin incluir</b>`:' · todos incluidos'}.</span><button id="fromAv"${nw?' class="p"':''}>Traer avances diarios</button></div>`:'')+hdrFields(d)+persTable(d)+`<div class="card grid">${F('Antecedentes (situación encontrada)','antecedentes',d,{ta:1,full:1,ph:'- Se reporta…'})}${F('Actividades correctivas ejecutadas','actividades',d,{ta:1,full:1,rows:8,ph:'- Aplicación de LOTO para bloqueo del equipo\n- …'})}${F('Resultados y conclusiones','resultados',d,{ta:1,full:1,ph:'- Equipo operativo, con prueba funcional exitosa.'})}${F('Recomendaciones','recomendaciones',d,{ta:1,full:1})}</div>
- <div class="card"><h3 style="margin-top:0">Registro fotográfico</h3><div class="photos">${d.fotos.map((f,i)=>`<div><img src="${esc(f.src)}" alt="foto ${i+1}"><button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
+ <div class="card"><h3 style="margin-top:0">Registro fotográfico</h3><div class="photos">${d.fotos.map((f,i)=>`<div>${fotoImg(f,i)}<button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
  <div class="card"><h3 style="margin-top:0">Firma supervisor responsable</h3>${sigBox(d.firmaSup,'id="sigS"',isSup(me())?'Tocar para firmar (supervisor)':'Pendiente de revisión del supervisor')}</div>`}
-function hookPhotos(col,d,ed){const b=$('#addF',ed);if(!b)return;b.onclick=()=>$('#ff',ed).click();$('#ff',ed).onchange=async e=>{for(const f of e.target.files){try{d.fotos.push({src:await fileToData(f,1280),cap:''})}catch(_){}}save(col);openEditor(col,d.id)};
- ed.addEventListener('click',e=>{const i=e.target.dataset.rmf;if(i!=null){d.fotos.splice(+i,1);save(col);openEditor(col,d.id)}})}
-function hookSupSig(col,d,ed,key='firmaSup',sel='#sigS'){const s=$(sel,ed);if(!s)return;s.onclick=async()=>{const u=me();if(!isSup(u))return toast('Solo un supervisor puede firmar aquí');const v=await sigModal('Firma de '+u.nombre,u.firma);if(v){d[key]=v;if(key==='firmaSup'){d.supFirmo=u.id;d.sup=d.sup||u.id}save(col);openEditor(col,d.id)}}}
+const fotoImg=(f,i)=>f.src?`<img src="${esc(f.src)}" alt="foto ${i+1}">`:'<div class="mut" style="aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:6px">Descargando…</div>';
+function hookPhotos(col,d,ed){const b=$('#addF',ed);if(!b)return;b.onclick=()=>$('#ff',ed).click();$('#ff',ed).onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;await flush();toast(fs.length>1?`Agregando ${fs.length} fotos…`:'Agregando foto…');let mal=0;for(const f of fs){try{const src=await fileToData(f,1280);d.fotos.push({src,cap:''});d.actualizado=Date.now();await save(col)}catch(_){mal++}}if(mal)toast(`${mal} foto(s) no se pudieron leer`);redraw(col,d)};
+ ed.addEventListener('click',e=>{const i=e.target.dataset.rmf;if(i!=null){d.fotos.splice(+i,1);save(col);redraw(col,d)}})}
+function hookSupSig(col,d,ed,key='firmaSup',sel='#sigS'){const s=$(sel,ed);if(!s)return;s.onclick=async()=>{const u=me();if(!isSup(u))return toast('Solo un supervisor puede firmar aquí');const v=await sigModal('Firma de '+u.nombre,u.firma);if(v){d[key]=v;if(key==='firmaSup'){d.supFirmo=u.id;d.sup=d.sup||u.id}save(col);redraw(col,d)}}}
+
+/* --- Alineamiento: informe del equipo láser (PDF) --- */
+const PJ='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
+async function loadPdfjs(){if(!window.pdfjsLib)await new Promise((r,j)=>{const s=document.createElement('script');s.src=PJ+'build/pdf.min.js';s.onload=r;s.onerror=()=>{s.remove();j(new Error('red'))};document.head.append(s)});pdfjsLib.GlobalWorkerOptions.workerSrc=PJ+'build/pdf.worker.min.js';return pdfjsLib}
+async function pdfPages(f,max=12){const L=await loadPdfjs();const doc=await L.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,standardFontDataUrl:PJ+'standard_fonts/',cMapUrl:PJ+'cmaps/',cMapPacked:true}).promise;const out=[];
+ for(let i=1;i<=Math.min(doc.numPages,max);i++){const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:1754/Math.max(v0.width,v0.height)});const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);await pg.render({canvasContext:c.getContext('2d'),viewport:vp,background:'#fff'}).promise;out.push(c.toDataURL('image/jpeg',.85));c.width=c.height=0}
+ const n=doc.numPages;doc.destroy();return{out,n}}
+function laserCard(d){const l=d.laser;return `<div class="card"><h3 style="margin-top:0">Informe del equipo láser</h3>${l?`<p><b>${esc(l.nombre)}</b> · ${(d.fotos||[]).length} de ${esc(l.paginas)} página(s) · ${esc(l.fecha)}</p><div class="photos">${(d.fotos||[]).map((f,i)=>`<div>${fotoImg(f,i)}</div>`).join('')}</div><div class="row" style="margin-top:8px"><button id="lasB">Reemplazar PDF</button><button id="lasX" class="d">Quitar</button></div>`:`<p class="mut">Si midió con equipo láser, cargue el PDF que genera. Se adjunta completo al reporte y no hace falta llenar las tablas.</p><button id="lasB">Cargar informe láser (PDF)</button>`}<input type="file" id="lasF" accept="application/pdf,.pdf" hidden></div>`}
+function hookLaser(col,d,ed){$('#lasB',ed).onclick=()=>$('#lasF',ed).click();
+ $('#lasF',ed).onchange=async e=>{const f=e.target.files[0];if(!f)return;await flush();toast('Leyendo el PDF…');let r;try{r=await pdfPages(f)}catch(er){console.warn(er);return toast(er.name==='PasswordException'?'El PDF tiene contraseña. Expórtelo sin contraseña.':er.message==='red'?'Falta internet para leer el PDF la primera vez':'No se pudo leer ese PDF')}
+  if(bloq(col,d))return toast('El documento ya no se puede editar');d.fotos=r.out.map((src,i)=>({src,cap:'Página '+(i+1)}));d.laser={nombre:f.name,paginas:r.n,fecha:nowStamp()};touch(d);await save(col);toast(r.n>r.out.length?`Se cargaron las primeras ${r.out.length} de ${r.n} páginas`:`Informe láser cargado: ${r.n} página(s)`);redraw(col,d)};
+ const x=$('#lasX',ed);if(x)x.onclick=async()=>{if(!await pide('<p>¿Quitar el informe láser de este reporte?</p>','Quitar'))return;d.fotos=[];d.laser=null;touch(d);save(col);redraw(col,d)}}
 
 /* --- Alineamiento --- */
 function rowIn(path,n,d,live=1){return Array.from({length:n},(_,i)=>`<td><input data-b="${path}.${i}" value="${esc(getP(d,path+'.'+i)??'')}" inputmode="decimal" ${live?'data-live="1"':''}></td>`).join('')}
-function edAL(d){const A=['0°','90°','180°','270°'];return hdrFields(d)+persTable(d)+`
+function edAL(d){const A=['0°','90°','180°','270°'];const las=!!d.laser;return hdrFields(d)+persTable(d)+laserCard(d)+(las?'<details style="margin-bottom:12px"><summary style="padding:10px 0;cursor:pointer">Agregar también mediciones manuales (opcional)</summary>':'')+`
  <div class="card"><h3 style="margin-top:0">Lectura de desviaciones eje – acoplamiento (mm)</h3><label style="max-width:220px">Tolerancia máx. (mm)<input data-b="tol" value="${esc(d.tol)}" inputmode="decimal" data-live="1"></label>
  <div class="scroll" style="margin-top:8px"><table id="tRun"><tr><th rowspan="2">Runout</th><th colspan="4">Equipo motriz</th><th colspan="4">Equipo conducido</th></tr><tr>${A.map(a=>`<th>${a}</th>`).join('')}${A.map(a=>`<th>${a}</th>`).join('')}</tr>
  ${[['ee','Excentricidad del eje'],['ec','Excentricidad del cubo'],['pc','Perpendicularidad del cubo']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('runout.m.'+k,4,d)}${rowIn('runout.b.'+k,4,d)}</tr>`).join('')}</table></div>
@@ -258,7 +301,7 @@ function edAL(d){const A=['0°','90°','180°','270°'];return hdrFields(d)+pers
  <div class="scroll" style="margin-top:8px"><table><tr><th>Punto</th>${[1,2,3,4,5,6,7,8].map(i=>`<th>${i}</th>`).join('')}<th>Máx</th><th>Δ</th></tr><tr><th>Gap succión</th>${rowIn('bridas.gs',8,d)}<td id="gsM"></td><td id="gsD"></td></tr><tr><th>Gap descarga</th>${rowIn('bridas.gd',8,d)}<td id="gdM"></td><td id="gdD"></td></tr></table></div>
  <div class="grid" style="margin-top:8px">${F('¿Pernos de succión pasan libremente?','bridas.ps',d,{sel:['','SI','NO']})}${F('¿Pernos de descarga pasan libremente?','bridas.pd',d,{sel:['','SI','NO']})}</div><p class="mut">Nota 02: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.</p></div>
  <div class="card"><h3 style="margin-top:0">Medición de pata coja (mm)</h3><div class="scroll"><table><tr><th>N° pata</th><th>1</th><th>2</th><th>3</th><th>4</th></tr><tr><th>Sin lainas</th>${rowIn('pata.sin',4,d,0)}</tr><tr><th>Con lainas</th>${rowIn('pata.con',4,d,0)}</tr><tr><th>Lainas instaladas</th>${rowIn('pata.lai',4,d,0)}</tr></table></div></div>
- <div class="card"><h3 style="margin-top:0">Alineamiento de ejes (mm)</h3><div class="scroll"><table id="tAl"><tr><th></th><th>Inicial</th><th>Final</th></tr>${[['rh','Radial horizontal'],['ah','Angular horizontal'],['rv','Radial vertical'],['av','Angular vertical']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('al.'+k,2,d)}</tr>`).join('')}</table></div><p class="mut" id="alMsg"></p></div>
+ ${las?'</details>':''}<div class="card"><h3 style="margin-top:0">Alineamiento de ejes (mm)</h3>${las?'<p class="mut">Opcional: copie aquí los valores inicial y final del informe láser para que salgan en la primera hoja.</p>':''}<div class="scroll"><table id="tAl"><tr><th></th><th>Inicial</th><th>Final</th></tr>${[['rh','Radial horizontal'],['ah','Angular horizontal'],['rv','Radial vertical'],['av','Angular vertical']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('al.'+k,2,d)}</tr>`).join('')}</table></div><p class="mut" id="alMsg"></p></div>
  <div class="card grid">${F('Observaciones y recomendaciones','obs',d,{ta:1,full:1})}</div>
  <div class="card grid"><div><b>Elaborado por</b>${sigBox(d.firmas.elab,'data-sga="elab"')}</div><div><b>Revisado por</b>${sigBox(d.firmas.rev,'data-sga="rev"')}</div><div><b>Aprobado por (supervisor)</b>${sigBox(d.firmas.apr,'data-sga="apr"')}</div></div>`}
 const num=v=>{const n=parseFloat(String(v??'').replace(',','.'));return isNaN(n)?null:n};
@@ -297,35 +340,43 @@ function edST(d){return `<div class="card grid">${F('Fecha del documento','fecha
 function hook(col,d,ed){
  if(col==='reportes'||col==='alin'||col==='avances'){hookHdr(d,ed,col);hookPers(col,d,ed)}
  if(col==='avances'){hookPhotos(col,d,ed);ed.addEventListener('change',()=>syncOM(d.om))}
- if(col==='reportes'){const fb=$('#fromAv',ed);if(fb)fb.onclick=()=>{const m=modal(`<h3 style="margin-top:0">Traer avances diarios</h3><p><b>Agregar los nuevos</b> suma al reporte solo los avances que aún no están: personal, actividades ejecutadas, fotos, avance acumulado en conclusiones y pendientes en recomendaciones. Lo que usted ya escribió se mantiene.</p><p class="mut"><b>Rehacer desde cero</b> reemplaza personal, actividades y fotos con todos los avances.</p><div class="row"><button data-a="n">Cancelar</button><button data-a="all">Rehacer desde cero</button><button class="p" data-a="y">Agregar los nuevos</button></div>`);m.onclick=e=>{const k=e.target.dataset.a;if(k==='y'||k==='all'){const n=fromAv(d,k==='all');save(col);openEditor(col,d.id);toast(n?`${n} avance(s) agregados al reporte`:'No hay avances nuevos')}if(k)m.remove()}}}
+ if(col==='reportes'){const fb=$('#fromAv',ed);if(fb)fb.onclick=()=>{const m=modal(`<h3 style="margin-top:0">Traer avances diarios</h3><p><b>Agregar los nuevos</b> suma al reporte solo los avances que aún no están: personal, actividades ejecutadas, fotos, avance acumulado en conclusiones y pendientes en recomendaciones. Lo que usted ya escribió se mantiene.</p><p class="mut"><b>Rehacer desde cero</b> reemplaza personal, actividades y fotos con todos los avances.</p><div class="row"><button data-a="n">Cancelar</button><button data-a="all">Rehacer desde cero</button><button class="p" data-a="y">Agregar los nuevos</button></div>`);m.onclick=e=>{const k=e.target.dataset.a;if(k==='y'||k==='all'){const n=fromAv(d,k==='all');save(col);redraw(col,d);toast(n?`${n} avance(s) agregados al reporte`:'No hay avances nuevos')}if(k)m.remove()}}}
  if(col==='reportes'){hookPhotos(col,d,ed);hookSupSig(col,d,ed)}
- if(col==='alin')ed.addEventListener('click',async e=>{const k=e.target.closest('[data-sga]')?.dataset.sga;if(!k)return;const u=me();if(k==='apr'&&!isSup(u))return toast('Solo un supervisor aprueba');const v=await sigModal('Firma de '+(u?.nombre||''),u?.firma);if(v){d.firmas[k]=v;d.firmas[k+'N']=u?.nombre||'';save(col);openEditor(col,d.id)}});
- if(col==='pedidos'){hookHdr(d,ed,col);const ms=$('#msq',ed);suggest(ms,matSrc,it=>{d.items.push({codigo:it.m.codigo,desc:it.m.desc,um:it.m.um,cant:'1',obs:''});save(col);openEditor(col,d.id)});
-  $('#addM',ed).onclick=()=>{d.items.push({codigo:'',desc:ms.value||'',um:'UND',cant:'1',obs:''});save(col);openEditor(col,d.id)};
-  ed.addEventListener('click',async e=>{const i=e.target.dataset.rmi;if(i!=null){d.items.splice(+i,1);save(col);openEditor(col,d.id)}});
-  $('#sigPM',ed).onclick=async()=>{const u=P(d.solicitante)||me();const v=await sigModal('Firma de '+(u?.nombre||'solicitante'),u?.firma);if(v){d.firma=v;if(!d.solicitante&&u)d.solicitante=u.id;save(col);openEditor(col,d.id)}};$('#impM',ed).onclick=()=>$('#impMf',ed).click();$('#impMf',ed).onchange=async e=>{try{const rows=await readSheet(e.target.files[0]);if(rows.length&&/C[OÓ]D|DESCRIP/i.test(rows[0].join(' ')))rows.shift();const ok=rows.filter(r=>String(r[1]||'').trim());importMateriales(rows.map(r=>r.slice(0,4)));ok.forEach(r=>d.items.push({codigo:String(r[0]||'').trim(),desc:String(r[1]).trim(),um:String(r[2]||'UND'),cant:String(r[4]||'1'),obs:''}));save(col);toast(ok.length+' materiales agregados');openEditor(col,d.id)}catch(_){toast('No se pudo leer el archivo')}};$('#supSelPM',ed).onchange=()=>{save(col);openEditor(col,d.id)};hookSupSig(col,d,ed)}
- if(col==='tarjetas'){hookHdr(d,ed,col);$('#supSel',ed).onchange=()=>{d.supId=$('#supSel',ed).value;save(col);openEditor(col,d.id)};
+ if(col==='alin')hookLaser(col,d,ed);
+ if(col==='alin')ed.addEventListener('click',async e=>{const k=e.target.closest('[data-sga]')?.dataset.sga;if(!k)return;const u=me();if(k==='apr'&&!isSup(u))return toast('Solo un supervisor aprueba');const v=await sigModal('Firma de '+(u?.nombre||''),u?.firma);if(v){d.firmas[k]=v;d.firmas[k+'N']=u?.nombre||'';save(col);redraw(col,d)}});
+ if(col==='pedidos'){hookHdr(d,ed,col);const ms=$('#msq',ed);suggest(ms,matSrc,it=>{d.items.push({codigo:it.m.codigo,desc:it.m.desc,um:it.m.um,cant:'1',obs:''});save(col);redraw(col,d)});
+  $('#addM',ed).onclick=()=>{d.items.push({codigo:'',desc:ms.value||'',um:'UND',cant:'1',obs:''});save(col);redraw(col,d)};
+  ed.addEventListener('click',async e=>{const i=e.target.dataset.rmi;if(i!=null){d.items.splice(+i,1);save(col);redraw(col,d)}});
+  $('#sigPM',ed).onclick=async()=>{const u=P(d.solicitante)||me();const v=await sigModal('Firma de '+(u?.nombre||'solicitante'),u?.firma);if(v){d.firma=v;if(!d.solicitante&&u)d.solicitante=u.id;save(col);redraw(col,d)}};$('#impM',ed).onclick=()=>$('#impMf',ed).click();$('#impMf',ed).onchange=async e=>{try{const rows=await readSheet(e.target.files[0]);if(rows.length&&/C[OÓ]D|DESCRIP/i.test(rows[0].join(' ')))rows.shift();const ok=rows.filter(r=>String(r[1]||'').trim());importMateriales(rows.map(r=>r.slice(0,4)));ok.forEach(r=>d.items.push({codigo:String(r[0]||'').trim(),desc:String(r[1]).trim(),um:String(r[2]||'UND'),cant:String(r[4]||'1'),obs:''}));save(col);toast(ok.length+' materiales agregados');redraw(col,d)}catch(_){toast('No se pudo leer el archivo')}};$('#supSelPM',ed).onchange=()=>{save(col);redraw(col,d)};hookSupSig(col,d,ed)}
+ if(col==='tarjetas'){hookHdr(d,ed,col);$('#supSel',ed).onchange=()=>{d.supId=$('#supSel',ed).value;save(col);redraw(col,d)};
   ed.addEventListener('change',e=>{if(['sistema','producto'].includes(e.target.dataset.b)&&$('#saveEq',ed).checked&&eq(d.tag)){const a=eq(d.tag).a;a.sistema=d.sistema;a.producto=d.producto;touch(a);save('activos')}})}
  if(col==='sobre'){hookHdr(d,ed,col);const o=()=>S.ordenes.find(x=>x.om===d.om)||{om:d.om,tag:d.tag};
-  $('#regen',ed).onclick=()=>{d.filas.forEach(r=>r.motivo=motivoST(o(),d.actividad));save(col);openEditor(col,d.id)};
-  $('#addR',ed).onchange=e=>{const p=P(e.target.value);if(p){const l=d.filas.at(-1);d.filas.push({ficha:p.ficha,nombre:p.nombre,fecha:l?.fecha||d.fecha,hi:l?.hi||'',hf:l?.hf||'',motivo:l?.motivo||motivoST(o(),d.actividad)});save(col);openEditor(col,d.id)}};
-  $('#dupR',ed).onclick=()=>{const seen=new Set(),base=d.filas.filter(r=>!seen.has(r.ficha)&&seen.add(r.ficha));const last=d.filas.at(-1)?.fecha||today();const nd=new Date(last+'T12:00');nd.setDate(nd.getDate()+1);const f=`${nd.getFullYear()}-${pad2(nd.getMonth()+1)}-${pad2(nd.getDate())}`;base.forEach(r=>d.filas.push({...r,fecha:f}));save(col);openEditor(col,d.id)};
-  ed.addEventListener('click',e=>{const i=e.target.dataset.rmr;if(i!=null){d.filas.splice(+i,1);save(col);openEditor(col,d.id)}});
-  ed.addEventListener('change',e=>{const i=e.target.dataset.sf;if(i!=null){const p=P(e.target.value);if(p){d.filas[i].nombre=p.nombre;save(col);openEditor(col,d.id)}}})}}
+  $('#regen',ed).onclick=()=>{d.filas.forEach(r=>r.motivo=motivoST(o(),d.actividad));save(col);redraw(col,d)};
+  $('#addR',ed).onchange=e=>{const p=P(e.target.value);if(p){const l=d.filas.at(-1);d.filas.push({ficha:p.ficha,nombre:p.nombre,fecha:l?.fecha||d.fecha,hi:l?.hi||'',hf:l?.hf||'',motivo:l?.motivo||motivoST(o(),d.actividad)});save(col);redraw(col,d)}};
+  $('#dupR',ed).onclick=()=>{const seen=new Set(),base=d.filas.filter(r=>!seen.has(r.ficha)&&seen.add(r.ficha));const last=d.filas.at(-1)?.fecha||today();const nd=new Date(last+'T12:00');nd.setDate(nd.getDate()+1);const f=`${nd.getFullYear()}-${pad2(nd.getMonth()+1)}-${pad2(nd.getDate())}`;base.forEach(r=>d.filas.push({...r,fecha:f}));save(col);redraw(col,d)};
+  ed.addEventListener('click',e=>{const i=e.target.dataset.rmr;if(i!=null){d.filas.splice(+i,1);save(col);redraw(col,d)}});
+  ed.addEventListener('change',e=>{const i=e.target.dataset.sf;if(i!=null){const p=P(e.target.value);if(p){d.filas[i].nombre=p.nombre;save(col);redraw(col,d)}}})}}
 
 /* --- Acciones de documento --- */
-function actions(col,d){const sup=isSup(me());if(col==='pedidos'&&d.estado==='borrador'&&!sup)return '<button class="p" data-a="send">Enviar a supervisor</button><button data-a="pdf">PDF</button><button data-a="csv">CSV para SAP</button><button class="d" data-a="del">Borrar</button>';let b='';
- if((col==='reportes'||col==='alin'||col==='avances')&&d.estado==='borrador')b+='<button class="p" data-a="send">Enviar a supervisor</button>';
- if(sup&&d.estado!=='aprobado')b+=`<button class="p" data-a="appr">${col==='avances'?'Dar V°B°':'Firmar y aprobar'}</button>`;
- if(sup&&d.estado==='aprobado')b+='<button data-a="reopen">Reabrir</button>';
+function actions(col,d){const sup=isSup(me()),rev=['avances','reportes','alin','pedidos'].includes(col),e=d.estado;let b='';
+ if(e!=='aprobado'&&!bloq(col,d))b+=`<button data-a="save">${e==='borrador'?'Guardar borrador':'Guardar cambios'}</button>`;
+ if(rev&&e==='borrador'&&!sup)b+='<button class="p" data-a="send">Enviar al supervisor</button>';
+ if(rev&&e==='enviado'&&!sup)b+='<button data-a="fix">Corregir</button>';
+ if(sup&&e!=='aprobado')b+='<button class="p" data-a="appr">Dar V°B°</button>';
+ if(sup&&rev&&e==='enviado')b+='<button data-a="back">Devolver al técnico</button>';
+ if(sup&&e==='aprobado')b+='<button data-a="reopen">Reabrir</button>';
  b+='<button data-a="pdf">PDF</button>';if(col==='pedidos')b+='<button data-a="csv">CSV para SAP</button>';
- b+='<button data-a="json">Enviar datos (.json)</button><button class="d" data-a="del">Borrar</button>';return b}
-async function docAction(a,col,d){const u=me();
- if(a==='send'){const falt=(d.personal||[]).filter(p=>!p.firma).length;if(col!=='pedidos'&&!d.personal.length)return toast('Agregue al personal técnico');if(col==='pedidos'&&!d.items.length)return toast('Agregue materiales');if(falt)return toast(`Faltan ${falt} firma(s) del personal`);d.estado='enviado';d.enviado=nowStamp();save(col);if(col==='avances')syncOM(d.om);toast(Cloud.on()?'Enviado: el supervisor lo recibirá en su teléfono':'Listo. Envíe el .json o el PDF al supervisor si usa otro teléfono');Cloud.soon();return openEditor(col,d.id)}
- if(a==='appr'){if(!isSup(u))return;if(col==='avances'){let v=u.firma;if(!v){v=await sigModal('Firma de '+u.nombre+' (no tiene firma registrada en Datos › Personal)',null);if(!v)return}d.firmaSup=v;d.supN=u.nombre}if(col==='reportes'&&!d.firmaSup||col==='pedidos'&&!d.firmaSup){const v=await sigModal('Firma de '+u.nombre,u.firma);if(!v)return;d.firmaSup=v}
+ if(!PROFILE)b+='<button data-a="json">Enviar datos (.json)</button>';if(e!=='aprobado'&&!bloq(col,d)||sup)b+='<button class="d" data-a="del">Borrar</button>';return b}
+const pide=(html,ok)=>new Promise(r=>{const m=modal(`${html}<div class="row" style="margin-top:10px"><button data-a="n">Cancelar</button><button class="p" data-a="y">${ok}</button></div>`);m.onclick=e=>{const a=e.target.dataset.a;if(!a)return;const t=$('textarea',m)?.value.trim();m.remove();r(a==='y'?(t??true):null)}});
+async function docAction(a,col,d){const u=me();await flush();
+ if(a==='save'){const ok=await save(col);if(!ok)return;setSaved();if(Cloud.on()&&navigator.onLine){toast('Guardado en el teléfono. Subiendo a la nube…');Cloud.sync()}else toast(Cloud.on()?'Guardado en el teléfono. Se subirá cuando haya internet':'Guardado en el teléfono');return}
+ if(a==='fix'){d.estado='borrador';touch(d);save(col);toast('Ya puede corregir. Recuerde volver a enviarlo.');return redraw(col,d)}
+ if(a==='back'){const t=await pide('<h3 style="margin-top:0">Devolver al técnico</h3><label>¿Qué debe corregir?<textarea rows="4"></textarea></label>','Devolver');if(t==null)return;if(d.estado!=='enviado')return toast('El documento cambió de estado');d.estado='borrador';d.nota={t:t||'Revisar y volver a enviar.',por:u.nombre,f:nowStamp()};touch(d);save(col);toast('Devuelto al técnico');return redraw(col,d)}
+ if(a==='send'){const falt=(d.personal||[]).filter(p=>!p.firma).length;if(col!=='pedidos'&&!d.personal.length)return toast('Agregue al personal técnico');if(col==='pedidos'&&!d.items.length)return toast('Agregue materiales');if(falt)return toast(`Faltan ${falt} firma(s) del personal`);d.estado='enviado';d.enviado=nowStamp();touch(d);save(col);if(col==='avances')syncOM(d.om);toast(Cloud.on()?(navigator.onLine?'Enviado al supervisor':'Listo. Se enviará al supervisor cuando haya internet'):'Listo. Envíe el .json o el PDF al supervisor si usa otro teléfono');Cloud.soon();return redraw(col,d)}
+ if(a==='appr'){if(!isSup(u))return;if(d.estado==='borrador'&&['avances','reportes','alin','pedidos'].includes(col)&&!await pide('<p>Este documento sigue en borrador: el técnico aún no lo envió a revisión. ¿Darle V°B° de todas formas?</p>','Dar V°B°'))return;if(col==='avances'){let v=u.firma;if(!v){v=await sigModal('Firma de '+u.nombre+' (no tiene firma registrada en Datos › Personal)',null);if(!v)return}d.firmaSup=v;d.supN=u.nombre}if(col==='reportes'&&!d.firmaSup||col==='pedidos'&&!d.firmaSup){const v=await sigModal('Firma de '+u.nombre,u.firma);if(!v)return;d.firmaSup=v}
   if(col==='alin'&&!d.firmas.apr){const v=await sigModal('Firma de '+u.nombre,u.firma);if(!v)return;d.firmas.apr=v;d.firmas.aprN=u.nombre}
-  d.estado='aprobado';d.aprobado=nowStamp();d.supFirmo=u.id;if(col==='pedidos')d.supId=u.id;if(col==='reportes'){const o=S.ordenes.find(x=>x.om===d.om);if(o&&o.estado!=='Cerrada'){o.estado='Terminada';o.avance=100;touch(o);save('ordenes')}}if(!d.sup&&'sup'in d)d.sup=u.id;save(col);toast('Aprobado');return openEditor(col,d.id)}
- if(a==='reopen'){d.estado='borrador';if(col==='avances'){d.firmaSup=null;d.supN=''}save(col);return openEditor(col,d.id)}
+  d.estado='aprobado';d.aprobado=nowStamp();d.supFirmo=u.id;if(col==='pedidos')d.supId=u.id;if(col==='reportes'){const o=S.ordenes.find(x=>x.om===d.om);if(o&&o.estado!=='Cerrada'){o.estado='Terminada';o.avance=100;touch(o);save('ordenes')}}if(!d.sup&&'sup'in d)d.sup=u.id;touch(d);save(col);toast('V°B° dado. Quedó firmado y cerrado con sus cambios.');return redraw(col,d)}
+ if(a==='reopen'){d.estado=['avances','reportes','alin','pedidos'].includes(col)?'enviado':'borrador';if(col==='avances'){d.firmaSup=null;d.supN=''}touch(d);save(col);return redraw(col,d)}
  if(a==='pdf'){if(!window.jspdf)return toast('No se cargó el generador de PDF. Abra la app con internet una vez.');try{const doc=PDF[col](d);addFooters(doc,d,col);const name=`${col==='avances'?'':''}${{avances:'AVANCE',reportes:'RC',alin:'ALIN',pedidos:'PEDIDO',tarjetas:'TARJETA',sobre:'SOBRETIEMPO'}[col]}_${d.om||''}_${d.tag||fdate(d.fecha)}_${col==='avances'?fdate(d.fecha):''}.pdf`.replace(/[^\w.-]+/g,'_');offerFile(name,doc.output('blob'),'PDF listo')}catch(e){console.error(e);toast('Error al generar PDF: '+e.message)}}
  if(a==='csv'){const rows=[['ODT','MATERIAL','DESCRIPCION','CANTIDAD','UM','CENTRO','ALMACEN','EQUIPO','OBSERVACIONES'],...d.items.map(i=>[d.om,i.codigo,i.desc,i.cant,i.um,S.config.centroSAP,d.almacen,d.tag,i.obs||''])];offerFile(`PEDIDO_${d.om||'sinOM'}.csv`,new Blob(['﻿'+rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\r\n')],{type:'text/csv'}),'CSV listo para carga')}
  if(a==='json')offerFile(`${col}_${d.om||d.id}.json`,new Blob([JSON.stringify({app:'mantto',v:1,data:{[col]:[d]}})],{type:'application/json'}),'Archivo para importar en otro teléfono (Datos › Importar)');
@@ -589,6 +640,7 @@ function dayPdf(f){if(!window.jspdf)return toast('No se cargó el generador de P
  if(fotos.length){let i=0,yy=0;const W=(PW(doc)-24-8)/3,H=60;fotos.forEach(ft=>{const c=i%3;if(i%6===0){doc.addPage('a4','l');yy=pdfHead(doc,'REGISTRO FOTOGRÁFICO DEL DÍA',[['Fecha',fdate(f)]])}else if(c===0)yy+=H+13;const x=12+c*(W+4);doc.setDrawColor(...RULE);doc.rect(x,yy,W,H+9);fitImg(doc,ft.src,x+1,yy+1,W-2,H-1);doc.setFontSize(7.2);doc.setFont('helvetica','normal');doc.setTextColor(...INK);doc.text(doc.splitTextToSize(ft.cap,W-4).slice(0,2),x+2,yy+H+3.6);i++})}
  addFooters(doc,{estado:'aprobado'},'dia','Reporte diario '+fdate(f));offerFile(`REPORTE_DIARIO_${fdate(f)}.pdf`,doc.output('blob'),'Reporte diario listo')}
 
+const vals=o=>o==null||o===''?[]:typeof o==='object'?Object.values(o).flatMap(vals):[o];
 const PDF={
  avances(d){const doc=newDoc_();const x=eq(d.tag);let y=pdfHead(doc,'REPORTE DIARIO DE AVANCE',[['OM',d.om],['Fecha',fdate(d.fecha)]],d.estado);
   y=kv(doc,y,[[L('Centro'),V(S.config.centro),L('Tag'),V(tagId(d.tag)),L('Avance'),V((d.pct||0)+' %')],[L('Descripción'),{...V(d.desc),colSpan:5}],[L('Unidad'),{...V(d.unidad||x?.unidad||''),colSpan:3},L('Estado'),V(d.estadoOM)]],{0:{cellWidth:22},2:{cellWidth:18},4:{cellWidth:18}});
@@ -603,17 +655,23 @@ const PDF={
  alin(d){const doc=newDoc_();let y=pdfHead(doc,'REPORTE DE ALINEAMIENTO Y METROLOGÍA DE EJES',[['OM',d.om],['Tag',d.tag]],d.estado);y=hdrTable(doc,y,d);y=persPdf(doc,d,y);
   const tol=num(d.tol)??0.05;const a=(p,n,chk)=>Array.from({length:n},(_,i)=>{const v=getP(d,p+'.'+i)??'';const nv=num(v);return{content:String(v),styles:{halign:'center',fontStyle:'bold',textColor:chk&&nv!=null&&Math.abs(nv)>tol?[200,30,30]:INK}}});
   const sub=c=>{if(c.section==='head'&&c.row.index>0){c.cell.styles.fillColor=TINT;c.cell.styles.textColor=MUTE}};
+  const las=d.laser,con=(...k)=>!las||k.some(x=>vals(getP(d,x)).length>0);
+  if(las)y=kv(doc,y+3,[[L('Informe láser'),V(las.nombre),L('Páginas'),V(las.paginas),L('Cargado'),V(las.fecha)]],{0:{cellWidth:26},2:{cellWidth:18},3:{cellWidth:12},4:{cellWidth:18},5:{cellWidth:44}});
+  const W2=91;if(con('runout','juegos','sal','dCubos','fijo','esf')){
   doc.autoTable({...tsH(),startY:y+3,head:[[{content:'LECTURA DE DESVIACIONES EJE – ACOPLAMIENTO (mm)',colSpan:9,styles:{halign:'left'}}],[{content:'Runout',rowSpan:2},{content:'Equipo motriz',colSpan:4},{content:'Equipo conducido',colSpan:4}],['0°','90°','180°','270°','0°','90°','180°','270°']],didParseCell:sub,body:[['Excentricidad del eje',...a('runout.m.ee',4,1),...a('runout.b.ee',4,1)],['Excentricidad del cubo',...a('runout.m.ec',4,1),...a('runout.b.ec',4,1)],['Perpendicularidad del cubo',...a('runout.m.pc',4,1),...a('runout.b.pc',4,1)]],columnStyles:{0:{cellWidth:44}}});
-  y=lastY(doc);const W2=91;
+  y=lastY(doc);
   doc.autoTable({...tsH(),startY:y+3,tableWidth:W2,head:[['Juegos / salientes','Motriz','Conducido']],body:[['Radial',...a('juegos.r',2)],['Axial',...a('juegos.a',2)],['Saliente cubo / eje',...a('sal',2)],['Distancia entre cubos',{...V(d.dCubos,{halign:'center'}),colSpan:2}],['Equipo fijo',{...V(d.fijo,{halign:'center'}),colSpan:2}]]});const y1=lastY(doc);
-  doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Esfuerzo de línea en eje de bomba',colSpan:3}],['','Succión','Descarga']],didParseCell:sub,body:[['Vertical (mm)',...[d.esf.vs,d.esf.vd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],['Horizontal (mm)',...[d.esf.hs,d.esf.hd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],[{content:'Máx. desviación en cualquier dirección: 0.05 mm (0.002")',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});y=Math.max(y1,lastY(doc));
+  doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Esfuerzo de línea en eje de bomba',colSpan:3}],['','Succión','Descarga']],didParseCell:sub,body:[['Vertical (mm)',...[d.esf.vs,d.esf.vd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],['Horizontal (mm)',...[d.esf.hs,d.esf.hd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],[{content:'Máx. desviación en cualquier dirección: 0.05 mm (0.002")',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});y=Math.max(y1,lastY(doc))}
+  if(con('bridas')){
   const g=k=>{const v=(d.bridas[k]||[]).map(num).filter(x=>x!=null);return v.length?[Math.max(...v).toFixed(2),(Math.max(...v)-Math.min(...v)).toFixed(2)]:['','']};const[gsM,gsD]=g('gs'),[gdM,gdD]=g('gd');
-  doc.autoTable({...tsH(),startY:y+3,head:[[{content:'ALINEAMIENTO DE BRIDAS DE SUCCIÓN Y DESCARGA (mm)',colSpan:11,styles:{halign:'left'}}]],body:[[L('Diám. succión (in)'),{...V(d.bridas.dS),colSpan:4},{...L('Clase succión'),colSpan:2},{...V(d.bridas.cS),colSpan:4}],[L('Diám. descarga (in)'),{...V(d.bridas.dD),colSpan:4},{...L('Clase descarga'),colSpan:2},{...V(d.bridas.cD),colSpan:4}],[L('Punto'),...[1,2,3,4,5,6,7,8].map(i=>({...L(String(i)),styles:{...L('').styles,halign:'center'}})),L('Máx gap'),L('Máx Δ gap'.replace('Δ','delta'))],['Gap succión',...a('bridas.gs',8),V(gsM,{halign:'center'}),V(gsD,{halign:'center'})],['Gap descarga',...a('bridas.gd',8),V(gdM,{halign:'center'}),V(gdD,{halign:'center'})],[{content:'¿Los pernos de la brida de succión pasan libremente?',colSpan:9},{...V(d.bridas.ps,{halign:'center'}),colSpan:2}],[{content:'¿Los pernos de la brida de descarga pasan libremente?',colSpan:9},{...V(d.bridas.pd,{halign:'center'}),colSpan:2}]],columnStyles:{0:{cellWidth:34},...Object.fromEntries([1,2,3,4,5,6,7,8].map(i=>[i,{cellWidth:12}])),9:{cellWidth:28},10:{cellWidth:28}}});y=lastY(doc);
+  doc.autoTable({...tsH(),startY:y+3,head:[[{content:'ALINEAMIENTO DE BRIDAS DE SUCCIÓN Y DESCARGA (mm)',colSpan:11,styles:{halign:'left'}}]],body:[[L('Diám. succión (in)'),{...V(d.bridas.dS),colSpan:4},{...L('Clase succión'),colSpan:2},{...V(d.bridas.cS),colSpan:4}],[L('Diám. descarga (in)'),{...V(d.bridas.dD),colSpan:4},{...L('Clase descarga'),colSpan:2},{...V(d.bridas.cD),colSpan:4}],[L('Punto'),...[1,2,3,4,5,6,7,8].map(i=>({...L(String(i)),styles:{...L('').styles,halign:'center'}})),L('Máx gap'),L('Máx Δ gap'.replace('Δ','delta'))],['Gap succión',...a('bridas.gs',8),V(gsM,{halign:'center'}),V(gsD,{halign:'center'})],['Gap descarga',...a('bridas.gd',8),V(gdM,{halign:'center'}),V(gdD,{halign:'center'})],[{content:'¿Los pernos de la brida de succión pasan libremente?',colSpan:9},{...V(d.bridas.ps,{halign:'center'}),colSpan:2}],[{content:'¿Los pernos de la brida de descarga pasan libremente?',colSpan:9},{...V(d.bridas.pd,{halign:'center'}),colSpan:2}]],columnStyles:{0:{cellWidth:34},...Object.fromEntries([1,2,3,4,5,6,7,8].map(i=>[i,{cellWidth:12}])),9:{cellWidth:28},10:{cellWidth:28}}});y=lastY(doc)}
+  if(con('al','pata')){
   doc.autoTable({...tsH(),startY:y+3,tableWidth:W2,head:[['Alineamiento de ejes','Inicial (mm)','Final (mm)']],body:[['Radial horizontal',...a('al.rh',1),...a('al.rh',2,1).slice(1)],['Angular horizontal',...a('al.ah',1),...a('al.ah',2,1).slice(1)],['Radial vertical',...a('al.rv',1),...a('al.rv',2,1).slice(1)],['Angular vertical',...a('al.av',1),...a('al.av',2,1).slice(1)],[{content:'Tolerancia aplicada: '+tol+' mm · en rojo: fuera de tolerancia',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});const y2=lastY(doc);
   doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Medición de pata coja (mm)',colSpan:5}],['N° pata','1','2','3','4']],didParseCell:sub,body:[['Sin lainas',...a('pata.sin',4)],['Con lainas',...a('pata.con',4)],['Lainas instaladas',...a('pata.lai',4)]]});y=Math.max(y2,lastY(doc));
-  doc.setFontSize(6.8);doc.setFont('helvetica','normal');doc.setTextColor(...MUTE);doc.text('Nota: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.',12,y+4);doc.setTextColor(...INK);
-  y=secPdf(doc,y+5,'OBSERVACIONES Y RECOMENDACIONES',d.obs,18);
-  signRow(doc,y+4,[{t:'Elaborado por',img:d.firmas.elab,n:d.firmas.elabN,r:'Técnico'},{t:'Revisado por',img:d.firmas.rev,n:d.firmas.revN},{t:'Aprobado por',img:d.firmas.apr,n:d.firmas.aprN||'',r:S.config.area,f:fstamp(d)}]);return doc},
+  doc.setFontSize(6.8);doc.setFont('helvetica','normal');doc.setTextColor(...MUTE);doc.text('Nota: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.',12,y+4);doc.setTextColor(...INK);y+=2}
+  y=secPdf(doc,y+3,'OBSERVACIONES Y RECOMENDACIONES',d.obs,18);
+  signRow(doc,y+4,[{t:'Elaborado por',img:d.firmas.elab,n:d.firmas.elabN,r:'Técnico'},{t:'Revisado por',img:d.firmas.rev,n:d.firmas.revN},{t:'Aprobado por',img:d.firmas.apr,n:d.firmas.aprN||'',r:S.config.area,f:fstamp(d)}]);
+  if(las)(d.fotos||[]).forEach((f,i)=>{if(!f.src)return;const p=doc.getImageProperties(f.src);doc.addPage('a4',p.width>p.height?'l':'p');const yy=pdfHead(doc,'ANEXO · INFORME DE ALINEAMIENTO LÁSER',[['OM',d.om],['Tag',d.tag],['Hoja',`${i+1} de ${las.paginas}`]]);fitImg(doc,f.src,12,yy,PW(doc)-24,PH(doc)-yy-13)});return doc},
  pedidos(d){const doc=newDoc_();let y=pdfHead(doc,'PEDIDO DE MATERIALES',[['OM',d.om||'—'],['Fecha',fdate(d.fecha)],['Almacén',d.almacen||'']],d.estado);const s=P(d.solicitante),ap=P(d.supId||d.supFirmo),x=eq(d.tag);
   y=kv(doc,y,[[L('Título'),{...V(d.titulo||d.desc||''),colSpan:3}],[L('Orden (OM)'),V(d.om),L('Fecha'),V(fdate(d.fecha))],[L('Tag del equipo'),V(tagId(d.tag)),L('Unidad / ubicación'),V(x?.unidad||d.ubicacion||'')],[L('Centro'),V(S.config.centro),L('Equipo'),V(x?.denom||'')]],{0:{cellWidth:28},2:{cellWidth:30}});
   const rows=d.items.map((it,i)=>[i+1,it.codigo||'',it.desc||'',it.um||'',it.cant||'',it.obs||'']);while(rows.length<Math.max(8,d.items.length))rows.push([rows.length+1,'','','','','']);
@@ -647,14 +705,18 @@ let SB=null;
 const TB={ordenes:'ordenes',personal:'personal',activos:'activos',materiales:'materiales'};DOCS.forEach(c=>TB[c]='docs');
 const PULL=['personal','activos','materiales','ordenes','docs'];
 const stripLocal=r=>{const o={...r};delete o._d;delete o._del;return o};
+const canon=v=>JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(q=>[q,x[q]])):x);
+const clon=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
+const igual=(a,b)=>canon(a)===canon(b);
 let H={};const hsh=t=>{let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return h};
-const rh=(col,r)=>hsh(JSON.stringify(toRow(col,r)));
-const isDirty=(col,r)=>!!r._d||H[col+':'+r.id]!==rh(col,r);
+const rh=(col,r)=>hsh(canon(toRow(col,r)));
+const sinSubir=(col,r)=>DOCS.includes(col)&&!r._del&&(r.fotos||[]).some(f=>f.src&&!f.path);
+const isDirty=(col,r)=>!!r._d||sinSubir(col,r)||H[col+':'+r.id]!==rh(col,r);
 const canW=col=>DOCS.includes(col)||col==='materiales'||isGestor(me());
 const NODEL=['activos','materiales'];
 function toRow(col,r){const del=!!r._del;
  if(col==='ordenes')return{id:r.id,om:r.om||'',tag:r.tag||'',tecnicos:(r.tecnicos||[]).map(t=>P(t)?.ficha||t).filter(Boolean),estado:r.estado||'Programada',data:stripLocal(r),eliminado:del};
- if(DOCS.includes(col)){const d=stripLocal(r);if(d.fotos)d.fotos=d.fotos.map(f=>({path:f.path||null,cap:f.cap||''}));return{id:r.id,tipo:col,om:r.om||null,estado:r.estado||'borrador',data:d,eliminado:del}}
+ if(DOCS.includes(col)){const d=stripLocal(r);delete d._ts;if(d.fotos)d.fotos=d.fotos.filter(f=>f.path).map(f=>({path:f.path,cap:f.cap||''}));return{id:r.id,tipo:col,om:r.om||null,estado:r.estado||'borrador',data:d,eliminado:del}}
  if(col==='personal')return{id:r.id,ficha:r.ficha||null,nombre:r.nombre,puesto:r.puesto||null,area:r.area||null,especialidad:r.especialidad||null,rol:r.rol||'TEC',firma:r.firma||null,activo:!del};
  if(col==='activos')return{id:r.id,nivel:r.nivel,id_equipo:r.idEq||null,codigo:r.codigo,nombre:r.nombre||null,padre_id:r.padre_id||null,clase:r.clase||null,tipo:r.tipo||null,fabricante:r.fabricante||null,modelo:r.modelo||null,criticidad:r.criticidad||null,producto:r.producto||null,data:{sistema:r.sistema||''}};
  if(col==='materiales')return{id:r.id,codigo:r.codigo||null,descripcion:r.desc||'',um:r.um||null,categoria:r.cat||null}}
@@ -664,23 +726,77 @@ function fromRow(t,x,old){
  if(t==='personal')return{id:x.id,ficha:x.ficha||'',nombre:x.nombre,puesto:x.puesto||'',area:x.area||'',especialidad:x.especialidad||'',rol:x.rol,firma:x.firma,_del:x.activo?0:1};
  if(t==='activos')return{id:x.id,nivel:x.nivel,idEq:x.id_equipo||'',codigo:x.codigo,nombre:x.nombre||'',padre_id:x.padre_id,clase:x.clase||'',tipo:x.tipo||'',fabricante:x.fabricante||'',modelo:x.modelo||'',criticidad:x.criticidad||'',producto:x.producto||'',sistema:x.data?.sistema||'',_ts:x.updated_at};
  if(t==='materiales')return{id:x.id,codigo:x.codigo||'',desc:x.descripcion,um:x.um||'',cat:x.categoria||''}}
+/* --- Unión de ediciones (documentos) ---
+   BASE guarda la última versión común con la nube. Si la nube cambió y aquí también, se une campo por campo.
+   Los objetos se actualizan en su sitio para que el editor abierto nunca quede apuntando a una copia vieja. */
+let BASE={};
+const pk=(col,r)=>clon({...toRow(col,r).data,_del:r._del?1:0});
+const RANGO={borrador:0,enviado:1,aprobado:2};
+const esO=v=>v&&typeof v==='object'&&!Array.isArray(v);
+const vacio=v=>v==null||v===''||(typeof v==='object'&&!vals(v).length);
+function m3(b,l,s,k,nl){if(igual(l,s))return l;if(b!==undefined){if(igual(b,l))return s;if(igual(b,s))return l}
+ if(k==='estado')return (RANGO[l]??0)>=(RANGO[s]??0)?l:s;if(k==='_del')return l||s?1:0;if(k==='actualizado')return Math.max(+l||0,+s||0);
+ if(b===undefined){if(vacio(l))return s;if(vacio(s))return l}
+ if(esO(l)&&esO(s)){const o={};for(const q of new Set([...Object.keys(s),...Object.keys(l)])){const v=m3(b===undefined?undefined:(b?.[q]??null),l[q]??null,s[q]??null,q,nl);if(v!==null||q in l||q in s)o[q]=v}return o}
+ if(Array.isArray(l)&&Array.isArray(s)){const B=Array.isArray(b)?b:[];
+  const key=k==='fotos'?x=>x.path:k==='personal'||k==='filas'?idp:null,u=a=>new Set(a.map(key)).size===a.length;
+  if(k!=='fotos'&&l.length===s.length&&(b===undefined||B.length===l.length))return l.map((x,i)=>m3(b===undefined?undefined:(B[i]??null),x??null,s[i]??null,'',nl));
+  if(key&&[l,s,B].every(a=>a.every(esO)&&u(a))){const f=(a,x)=>a.find(y=>key(y)===key(x)),o=[];
+   for(const x of s){const y=f(l,x),z=f(B,x);if(y)o.push(m3(z,y,x,'',nl));else if(!z)o.push(x)}
+   for(const x of l)if(!f(s,x)&&!f(B,x))o.push(x);return o}}
+ return nl?l:s}
+function into(t,s,k){if(Array.isArray(s)){
+  if(k==='fotos'){const old=[...t];t.length=0;for(const f of s){const o=old.find(x=>x.path===f.path);if(o){o.cap=f.cap;t.push(o)}else t.push({...f,src:null})}for(const o of old)if(!o.path&&o.src)t.push(o);return t}
+  s.forEach((v,i)=>t[i]=pon(t[i],v));t.length=s.length;return t}
+ for(const q of Object.keys(t))if(!(q in s)&&q[0]!=='_'&&!(q==='fotos'&&t.fotos?.some(f=>!f.path)))delete t[q];
+ for(const q in s)t[q]=pon(t[q],s[q],q);return t}
+function pon(a,v,k){if(v&&typeof v==='object'){if(Array.isArray(v))return into(Array.isArray(a)?a:[],v,k);return into(esO(a)?a:{},v,k)}return v}
+const TXT={actividades:'Actividades',pendientes:'Pendientes',antecedentes:'Antecedentes',resultados:'Resultados',recomendaciones:'Recomendaciones',obs:'Observaciones',sintoma:'Síntoma',trabajo:'Trabajo',titulo:'Título',desc:'Descripción'};
+function copia(key,b,quedo,...otros){const it=[];for(const o of otros)for(const k in TXT){const v=o?.[k];if(typeof v==='string'&&v.trim()&&v!==b?.[k]&&!String(quedo[k]||'').includes(v.trim()))it.push({c:TXT[k],v})}
+ if(it.length){COP=[{k:key,f:nowStamp(),it},...COP].slice(0,40);DB.set('copias',COP)}}
+/* Aplica una versión de la nube. Devuelve true si algo cambió en este teléfono. */
+function recibir(col,x){const key=col+':'+x.id,s=pk(col,fromRow('docs',x,null)),b=BASE[key];let r=S[col].find(q=>q.id===x.id);
+ if(!r){r={id:x.id};into(r,s);r._ts=x.updated_at;S[col].push(r);BASE[key]=s;H[key]=rh(col,r);return true}
+ const l=pk(col,r),sucio=isDirty(col,r);let m=s;if(sucio&&!igual(l,s)){m=s.estado==='aprobado'&&!isSup(me())?s:m3(b,l,s,'',(+l.actualizado||0)>=(+s.actualizado||0));copia(key,b,m,l,s)}
+ const cambia=!igual(l,m);if(cambia)into(r,m);r._ts=x.updated_at;BASE[key]=s;
+ if(igual(m,s)){r._d=0;H[key]=rh(col,r)}else r._d=1;
+ if(cambia&&EDIT?.id===r.id)redraw(col,r);return cambia}
+/* Paso único a la nueva huella: conserva qué estaba ya sincronizado, para no volver a subir versiones viejas */
+async function migraHash(){if(await DB.get('hashv')===2)return;
+ const viejo=(col,r)=>{const t=toRow(col,r);if(DOCS.includes(col)&&r.fotos)t.data.fotos=r.fotos.map(f=>({path:f.path||null,cap:f.cap||''}));return hsh(JSON.stringify(t))};
+ for(const col of ['personal','activos','materiales','ordenes',...DOCS])for(const r of S[col]){const k=col+':'+r.id;if(!r._d&&H[k]===viejo(col,r)){H[k]=rh(col,r);if(DOCS.includes(col))BASE[k]=pk(col,r)}else delete H[k]}
+ DB.set('hash',H);DB.set('base',BASE);DB.set('hashv',2)}
+/* No redibujar la pantalla si la persona está escribiendo o con una ventana abierta */
+const ocupado=()=>!!EDIT||!!$('.modal')||$$('#app input,#app textarea').some(i=>i===document.activeElement||(!['checkbox','file','radio'].includes(i.type)&&i.value!==i.defaultValue));
 const dataURLtoBlob=u=>fetch(u).then(r=>r.blob());
 const blobToData=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
 function setSync(t){const e=$('#sync');if(e)e.textContent=t}
 const Cloud={busy:false,timer:null,
  on(){return !!SB&&!!PROFILE?.activo&&!!PROFILE?.empresa_id},
- soon(){if(!this.on()||this.busy)return;clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),2500)},
+ soon(){if(!this.on())return;if(this.busy){this.pend=1;return}clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),2500)},
  async loadProfile(){const{data:{user}}=await SB.auth.getUser();if(!user){PROFILE=null;return null}
   const{data,error}=await SB.from('profiles').select('*').eq('id',user.id).maybeSingle();if(error)throw error;PROFILE=data?{...data,email:user.email}:null;
   if(PROFILE){localStorage.setItem('mantto_prof',JSON.stringify(PROFILE))}return PROFILE},
  async users(){const{data,error}=await SB.from('profiles').select('*').eq('empresa_id',PROFILE.empresa_id);if(error)throw error;return data},
  async updUser(id,patch){const{error}=await SB.from('profiles').update(patch).eq('id',id);if(error)throw error},
  async pushEmpresa(){const c=S.config;if(!c._d||PROFILE.rol!=='ADMIN')return;const conf=Object.fromEntries(TEXTOS.map(t=>[t[0],c[t[0]]]));
-  const{error}=await SB.from('empresas').update({nombre:c.empresa||'Empresa',ruc:c.ruc||null,logo:c.logo||null,config:conf}).eq('id',PROFILE.empresa_id);if(!error){c._d=0;save('config')}},
+  const{error}=await SB.from('empresas').update({nombre:c.empresa||'Empresa',ruc:c.ruc||null,logo:c.logo||null,config:conf}).eq('id',PROFILE.empresa_id);if(!error){c._d=0;DB.set('config',c)}},
  async pullEmpresa(){const{data}=await SB.from('empresas').select('*').eq('id',PROFILE.empresa_id).maybeSingle();if(!data)return;const c=S.config;if(c._d&&PROFILE.rol==='ADMIN')return;
-  Object.assign(c,{empresa:data.nombre,ruc:data.ruc||'',logo:data.logo,codigo:data.codigo},data.config||{});save('config')},
- async upFotos(col,r){for(const[i,f]of(r.fotos||[]).entries()){if(f.path||!f.src||!f.src.startsWith('data:'))continue;const path=`${PROFILE.empresa_id}/${r.id}_${i}_${uid()}.jpg`;
-  const{error}=await SB.storage.from('fotos').upload(path,await dataURLtoBlob(f.src),{contentType:'image/jpeg',upsert:false});if(error)throw error;f.path=path}},
+  Object.assign(c,{empresa:data.nombre,ruc:data.ruc||'',logo:data.logo,codigo:data.codigo},data.config||{});DB.set('config',c)},
+ async upFotos(col,r){let er=null;for(const[i,f]of[...(r.fotos||[])].entries()){if(f.path||!f.src||!f.src.startsWith('data:'))continue;const path=`${PROFILE.empresa_id}/${r.id}_${i}_${uid()}.jpg`;
+  const{error}=await SB.storage.from('fotos').upload(path,await dataURLtoBlob(f.src),{contentType:'image/jpeg',upsert:false});if(error)er=error;else f.path=path}if(er)throw er},
+async pushDocs(col,dirty){let n=0;
+  for(const r of dirty)if(!r._del){try{await this.upFotos(col,r)}catch(e){console.warn('foto',e);this.fail++;this.lastErr='foto: '+(e.message||e)}}
+  for(let i=0;i<dirty.length;i+=50){const part=dirty.slice(i,i+50);
+   const{data:srv,error:e0}=await SB.from('docs').select('*').in('id',part.map(r=>r.id));if(e0)throw e0;
+   for(const r of part){const x=srv.find(q=>q.id===r.id);if(x&&recibir(col,x))this.rec++;const k=col+':'+r.id;
+    const row=clon(toRow(col,r)),h=hsh(canon(row));if(!r._d&&H[k]===h)continue; // solo falta alguna foto o ya está igual
+    const q=x?SB.from('docs').update(row).eq('id',r.id).eq('updated_at',x.updated_at):SB.from('docs').upsert([row],{onConflict:'id'});
+    const{data,error}=await q.select('id,updated_at');
+    if(error){console.warn(col,error);if(/row-level security|permission/i.test(error.message)){r._d=0;H[k]=h;toast('Sin permiso para guardar '+LABEL[col][0]+' en la nube. Quedó en este teléfono.')}else{this.fail++;this.lastErr=col+': '+error.message}continue}
+    if(!data?.length){if(x)this.pend=1;continue} // alguien lo cambió en este instante: se une en la siguiente vuelta
+    r._d=0;H[k]=h;BASE[k]={...row.data,_del:row.eliminado?1:0};r._ts=data[0].updated_at;n++}}
+  DB.set(col,S[col]);DB.set('base',BASE);return n},
  dedupe(){// TAG repetido: uno pendiente (creado aquí) y otro ya en la nube con otro id. Gana el más reciente; el resto se descarta.
   const A=S.activos,clean={};for(const a of A)if(!a._del&&!isDirty('activos',a))clean[norm(a.codigo)]=a;let n=0;
   for(const d of A.filter(a=>!a._del&&isDirty('activos',a))){const t=clean[norm(d.codigo)];if(!t||t===d||t.id===d.id)continue;
@@ -690,37 +806,37 @@ const Cloud={busy:false,timer:null,
  async push(){let n=0;this.fail=0;this.dedupe();
   for(const col of ['personal','activos','materiales','ordenes',...DOCS]){if(!canW(col))continue;let dirty=S[col].filter(r=>isDirty(col,r));if(!dirty.length)continue;
    if(col==='activos')dirty.sort((a,b)=>(+a.nivel||0)-(+b.nivel||0)); // padres antes que hijos
-   if(NODEL.includes(col)){const dl=dirty.filter(r=>r._del);if(dl.length){const{error}=await SB.from(col).delete().in('id',dl.map(r=>r.id));if(!error){S[col]=S[col].filter(r=>!dl.includes(r));dl.forEach(r=>delete H[col+':'+r.id])}}dirty=dirty.filter(r=>!r._del);if(!dirty.length){save(col);continue}}
-   if(DOCS.includes(col))for(const r of dirty){try{await this.upFotos(col,r)}catch(e){console.warn('foto',e)}}
-   for(let i=0;i<dirty.length;i+=300){const part=dirty.slice(i,i+300);const rows=part.map(r=>toRow(col,r));
+   if(NODEL.includes(col)){const dl=dirty.filter(r=>r._del);if(dl.length){const{error}=await SB.from(col).delete().in('id',dl.map(r=>r.id));if(!error){S[col]=S[col].filter(r=>!dl.includes(r));dl.forEach(r=>delete H[col+':'+r.id])}}dirty=dirty.filter(r=>!r._del);if(!dirty.length){DB.set(col,S[col]);continue}}
+   if(DOCS.includes(col)){n+=await this.pushDocs(col,dirty);continue}
+   for(let i=0;i<dirty.length;i+=300){const part=dirty.slice(i,i+300);const rows=part.map(r=>clon(toRow(col,r))),hs=rows.map(x=>hsh(canon(x)));
     const{error}=await SB.from(TB[col]).upsert(rows,{onConflict:'id'});
     if(error&&col==='activos'&&error.code==='23503'){// padre aún no está en la nube: se sube sin padre y se completa en la siguiente vuelta
      const r2=await SB.from('activos').upsert(rows.map(x=>({...x,padre_id:null})),{onConflict:'id'});if(!r2.error){this.again=1;n+=part.length;continue}}
-    if(error){console.warn(col,error);if(/row-level security|permission/i.test(error.message)){part.forEach(r=>{r._d=0;H[col+':'+r.id]=rh(col,r)});toast('Sin permiso para guardar '+col+' en la nube')}else{this.fail+=part.length;this.lastErr=col+': '+error.message}continue}
-    part.forEach(r=>{r._d=0;H[col+':'+r.id]=rh(col,r)});n+=part.length}
-   save(col)}
+    if(error){console.warn(col,error);if(/row-level security|permission/i.test(error.message)){part.forEach((r,j)=>{r._d=0;H[col+':'+r.id]=hs[j]});toast('Sin permiso para guardar '+col+' en la nube')}else{this.fail+=part.length;this.lastErr=col+': '+error.message}continue}
+    part.forEach((r,j)=>{r._d=0;H[col+':'+r.id]=hs[j]});n+=part.length}
+   DB.set(col,S[col])}
   await this.pushEmpresa();DB.set('hash',H);return n},
  async pull(full){const since=S.config.sync||(S.config.sync={});let changed=0;const oms=new Set();
   for(const t of PULL){let from=full?'1970-01-01':since[t]||'1970-01-01';for(let page=0;page<20;page++){
     const{data,error}=await SB.from(t).select('*').gt('updated_at',from).order('updated_at').limit(1000);if(error)throw error;if(!data.length)break;
-    for(const x of data){const col=t==='docs'?x.tipo:t;const arr=S[col];let i=arr.findIndex(r=>r.id===x.id),force=0;
+    for(const x of data){if(t==='docs'){if(!S[x.tipo])continue;if(recibir(x.tipo,x))changed++;if(x.tipo==='avances'&&x.om)oms.add(x.om);continue}const col=t;const arr=S[col];let i=arr.findIndex(r=>r.id===x.id),force=0;
      if(i<0&&t==='activos'){const j=arr.findIndex(r=>!r._del&&norm(r.codigo)===norm(x.codigo));if(j>=0){// mismo TAG creado en otro equipo: se une con el de la nube
        const oid=arr[j].id;arr.forEach(r=>{if(r.padre_id===oid){r.padre_id=x.id}});const keep=isDirty(col,arr[j])&&(+arr[j].actualizado||0)>Date.parse(x.updated_at||0);arr[j].id=x.id;delete H[col+':'+oid];this.again=1;
        if(keep){arr[j]._d=1;changed++;continue}i=j;force=1}}const old=i>=0?arr[i]:null;if(old&&!force&&canW(col)&&isDirty(col,old))continue;
-     const nr=fromRow(t,x,old);if(i>=0)arr[i]=nr;else arr.push(nr);H[col+':'+nr.id]=rh(col,nr);changed++;if(col==='avances'&&x.om)oms.add(x.om)}
+     const nr=fromRow(t,x,old);if(old&&!force&&igual(toRow(col,nr),toRow(col,old))){old._d=0;if(nr._ts)old._ts=nr._ts;H[col+':'+nr.id]=rh(col,old);continue}if(i>=0)arr[i]=nr;else arr.push(nr);H[col+':'+nr.id]=rh(col,nr);changed++}
     from=data.at(-1).updated_at;since[t]=from;if(data.length<1000)break}}
-  if(changed){COLS.forEach(k=>DB.set(k,S[k]));DB.set('hash',H);buildEqIndex()}DB.set('config',S.config);
+  if(changed||this.rec){COLS.forEach(k=>DB.set(k,S[k]));buildEqIndex()}DB.set('hash',H);DB.set('base',BASE);DB.set('config',S.config);
   if(isGestor(me()))oms.forEach(om=>syncOM(om));
   this.fetchFotos();return changed},
- async fetchFotos(){for(const col of DOCS)for(const r of S[col])for(const f of(r.fotos||[]))if(f.path&&!f.src){try{const{data}=await SB.storage.from('fotos').download(f.path);if(data){f.src=await blobToData(data);DB.set(col,S[col])}}catch(_){}}},
- async sync(manual){if(!this.on()||this.busy)return;if(!navigator.onLine){setSync('Sin conexión · guardado en el teléfono');return}this.busy=true;setSync('Sincronizando…');
-  try{this.again=0;let up=await this.push();await this.pullEmpresa();const down=await this.pull();if(this.again){this.again=0;up+=await this.push()}S.config.lastSync=new Date().toLocaleString('es-PE');DB.set('config',S.config);const hh=new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});setSync(this.fail?`⚠ ${this.fail} registros sin subir · ${hh}`:'Sincronizado '+hh);
-   if(manual)toast(this.fail?`Atención: ${this.fail} registros no se pudieron subir (${this.lastErr})`:`Sincronizado: ${up} enviados, ${down} recibidos`);if(down&&!EDIT)route()}
-  catch(e){console.warn(e);setSync('Error de sincronización · reintentará');if(manual)toast('No se pudo sincronizar: '+(e.message||e))}finally{this.busy=false}},
+ async fetchFotos(){if(this.ff)return;this.ff=1;try{for(const col of DOCS)for(const r of S[col]){if(r._del)continue;let n=0;for(const f of[...(r.fotos||[])])if(f.path&&!f.src){try{const{data}=await SB.storage.from('fotos').download(f.path);if(data){f.src=await blobToData(data);n++}}catch(_){}}if(n){DB.set(col,S[col]);if(!$('.modal'))redraw(col,r)}}}finally{this.ff=0}},
+ async sync(manual){if(!this.on()||this.busy)return;if(!navigator.onLine){setSync('Sin conexión · guardado en el teléfono');return}this.busy=true;this.pend=0;this.rec=0;clearTimeout(this.timer);setSync('Sincronizando…');
+  try{this.again=0;let up=await this.push();await this.pullEmpresa();const down=(await this.pull())+this.rec;if(this.again){this.again=0;up+=await this.push()}S.config.lastSync=new Date().toLocaleString('es-PE');DB.set('config',S.config);const hh=new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});setSync(this.fail?`⚠ ${this.fail} registros sin subir · ${hh}`:'Sincronizado '+hh);
+   if(manual)toast(this.fail?`Atención: ${this.fail} registros no se pudieron subir (${this.lastErr})`:`Sincronizado: ${up} enviados, ${down} recibidos`);if(down&&!ocupado())route()}
+  catch(e){console.warn(e);setSync('Error de sincronización · reintentará');if(manual)toast('No se pudo sincronizar: '+(e.message||e))}finally{this.busy=false;if(this.pend)this.soon()}},
  live(){if(this.ch)return;this.ch=SB.channel('cambios').on('postgres_changes',{event:'*',schema:'public',table:'docs'},()=>this.soon()).on('postgres_changes',{event:'*',schema:'public',table:'ordenes'},()=>this.soon()).subscribe()},
  async logout(){try{await SB.auth.signOut()}catch(_){}localStorage.removeItem('mantto_prof');PROFILE=null;
   const m=modal(`<p>Sesión cerrada. ¿Borrar también los datos guardados en este teléfono?</p><div class="row"><button data-a="n">Conservar</button><button class="p" data-a="y">Borrar datos del teléfono</button></div>`);
-  m.onclick=e=>{const a=e.target.dataset.a;if(a==='y'){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])});H={};DB.set('hash',H)}if(a){m.remove();authScreen()}}}};
+  m.onclick=e=>{const a=e.target.dataset.a;if(a==='y'){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])});H={};BASE={};COP=[];DB.set('hash',H);DB.set('base',BASE);DB.set('copias',COP)}if(a){m.remove();authScreen()}}}};
 
 /* --- Pantallas de acceso --- */
 function shell(on){$('header').style.display=on?'':'none';$('#nav').style.display=on?'':'none';document.body.style.paddingBottom=on?'':'0'}
@@ -748,9 +864,9 @@ function pendingScreen(){shell(false);app().innerHTML=`<div style="max-width:480
  $('#rf').onclick=()=>afterLogin();$('#lo3').onclick=()=>Cloud.logout()}
 async function afterLogin(){try{await Cloud.loadProfile()}catch(e){const c=localStorage.getItem('mantto_prof');if(c)PROFILE=JSON.parse(c)}
  if(!PROFILE)return authScreen();if(!PROFILE.empresa_id)return onboardScreen();if(!PROFILE.activo)return pendingScreen();
- if(S.config.empresaId!==PROFILE.empresa_id){const keep=!S.config.empresaId&&PROFILE.rol==='ADMIN';if(!keep){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])})}H={};DB.set('hash',H);S.config.sync={}}S.config.empresaId=PROFILE.empresa_id;DB.set('config',S.config);
+ if(S.config.empresaId!==PROFILE.empresa_id){const keep=!S.config.empresaId&&PROFILE.rol==='ADMIN';if(!keep){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])})}H={};BASE={};DB.set('hash',H);DB.set('base',BASE);S.config.sync={}}S.config.empresaId=PROFILE.empresa_id;DB.set('config',S.config);
  shell(true);fillWho();Cloud.live();addEventListener('online',()=>Cloud.sync());if(!afterLogin.iv)afterLogin.iv=setInterval(()=>Cloud.sync(),60000);
- route();await Cloud.sync();route()}
+ route();await Cloud.sync();if(!ocupado())route()}
 
 
 /* ===== Arranque ===== */
@@ -762,8 +878,8 @@ function migrate(){let ch=false;
  for(const p of S.personal)if(p.cargo&&!p.rol){p.rol=p.cargo==='COOR'?'SUP':p.cargo;delete p.cargo;ch=true}
  for(const o of S.ordenes){if(o.estado==='Abierta'){o.estado='Programada';ch=true}if(o.tecnicos?.length){const t=o.tecnicos.map(x=>{const p=S.personal.find(y=>y.id===x);return p?.ficha||x});if(t.join()!==o.tecnicos.join()){o.tecnicos=t;ch=true}}}
  if(ch){DB.set('personal',S.personal);DB.set('ordenes',S.ordenes)}}
-async function boot(){await DB.open();for(const k of COLS){const v=await DB.get(k);S[k]=v??DEF[k]()}H=(await DB.get('hash'))||{};
- migrate();buildEqIndex();addEventListener('hashchange',route);
+async function boot(){await DB.open();for(const k of COLS){const v=await DB.get(k);S[k]=v??DEF[k]()}H=(await DB.get('hash'))||{};BASE=(await DB.get('base'))||{};COP=(await DB.get('copias'))||[];
+ await migraHash();recuperaDiario();migrate();buildEqIndex();addEventListener('hashchange',route);
  if('serviceWorker'in navigator&&window.top===window.self&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
  if(CFG.supabaseUrl&&CFG.supabaseKey&&!window.supabase)await new Promise(r=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';sc.onload=sc.onerror=r;document.head.append(sc)});
  if(CFG.supabaseUrl&&CFG.supabaseKey&&window.supabase){SB=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true}});
