@@ -96,7 +96,7 @@ const matSrc=q=>{q=norm(q);if(q.length<2)return[];return S.materiales.filter(m=>
 /* ===== Guardar / compartir archivos ===== */
 let DL=null;try{window.claude?.use?.('downloads').then(n=>DL=n).catch(()=>{})}catch(e){}
 async function saveFile(name,blob){
- if(DL){try{await DL.save({filename:name,data:blob});toast('Archivo guardado');return}catch(e){if(e?.code==='declined')return;}}
+ if(DL){try{await DL.save({filename:name,data:blob});toast('Archivo guardado');return}catch(e){if(e?.code==='declined')return false;}}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
 function offerFile(name,blob,label='Archivo listo'){const f=new File([blob],name,{type:blob.type});const can=!DL&&navigator.canShare?.({files:[f]});
  const m=modal(`<h3 style="margin-top:0">${esc(label)}</h3><p class="mut">${esc(name)}</p><div class="row"><button class="p" data-a="dl">Descargar</button>${can?'<button data-a="sh">Compartir (WhatsApp, correo…)</button>':''}<span style="flex:1"></span><button data-a="x">Cerrar</button></div>`);
@@ -117,13 +117,13 @@ const EST=['Programada','En ejecución','Paralizada','Terminada','Cerrada'];
 const pillC=e=>({'Programada':'Abierta','En ejecución':'enviado','Paralizada':'bad','Terminada':'aprobado','Cerrada':'Cerrada'}[e]||esc(e));
 const misOM=()=>{const u=me(),l=live('ordenes');if(!u||isGestor(u))return l;return l.filter(o=>(o.tecnicos||[]).some(t=>t&&(t===u.ficha||t===u.id)))};
 const avOf=om=>live('avances').filter(a=>a.om&&a.om===om).sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||''));
-function syncOM(om){const o=live('ordenes').find(x=>x.om===om);if(!o)return;const av=avOf(om);if(!av.length)return;const l=av.at(-1);const n={avance:+l.pct||0,estado:o.estado==='Cerrada'?o.estado:(l.estadoOM||'En ejecución'),ultAv:l.fecha};if(n.avance===o.avance&&n.estado===o.estado&&n.ultAv===o.ultAv)return;Object.assign(o,n);touch(o);save('ordenes')}
+function syncOM(om){const o=live('ordenes').find(x=>x.om===om);if(!o||o.arch)return;const av=avOf(om);if(!av.length)return;const l=av.at(-1);const n={avance:+l.pct||0,estado:o.estado==='Cerrada'?o.estado:(l.estadoOM||'En ejecución'),ultAv:l.fecha};if(n.avance===o.avance&&n.estado===o.estado&&n.ultAv===o.ultAv)return;Object.assign(o,n);touch(o);save('ordenes')}
 function vInicio(){const u=me(),sup=isGestor(u),hoy=today(),MO=misOM();
  const list=MO.filter(o=>progFilter==='todas'||(progFilter==='hoy'?(o.fecha===hoy||o.estado==='En ejecución'||o.estado==='Paralizada'):o.estado!=='Cerrada')).sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||''));
  const pend=['reportes','alin','avances','pedidos'].reduce((t,c)=>t+live(c).filter(r=>r.estado==='enviado').length,0);
  app().innerHTML=`<div class="hero"><div class="mut">${esc(new Date().toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long'}))}${u?' · '+esc(u.nombre):''}</div>
  <div class="stats"><div><div class="big">${MO.filter(o=>o.fecha===hoy).length}</div><div class="mut">trabajos hoy</div></div><div><div class="big">${MO.filter(o=>o.estado==='En ejecución').length}</div><div class="mut">en ejecución</div></div><div><div class="big">${live('avances').filter(a=>a.fecha===hoy).length}</div><div class="mut">avances de hoy</div></div><div><div class="big">${pend}</div><div class="mut">por revisar</div></div><div><div class="big">${live('activos').filter(a=>+a.nivel===6).length}</div><div class="mut">equipos en BD</div></div></div></div>
- ${sup&&!S.config.logo?'<div class="card"><b>Falta el logo de la empresa para los PDF.</b> <a href="#datos" id="goLogo">Cargarlo en Datos › Empresa</a></div>':''}${u?'':'<div class="card"><b>Primero elija su nombre</b> arriba a la derecha. Si aún no hay personal, regístrelo en <a href="#datos">Datos › Personal</a>.</div>'}${!live('activos').length&&isGestor(u)?'<div class="card"><b>Aún no hay equipos cargados.</b> Cárguelos con la plantilla ISO 14224 en <a href="#datos" id="goAct">Datos › Activos</a>.</div>':''}
+ ${rescateCard()}${sup&&!S.config.logo?'<div class="card"><b>Falta el logo de la empresa para los PDF.</b> <a href="#datos" id="goLogo">Cargarlo en Datos › Empresa</a></div>':''}${u?'':'<div class="card"><b>Primero elija su nombre</b> arriba a la derecha. Si aún no hay personal, regístrelo en <a href="#datos">Datos › Personal</a>.</div>'}${!live('activos').length&&isGestor(u)?'<div class="card"><b>Aún no hay equipos cargados.</b> Cárguelos con la plantilla ISO 14224 en <a href="#datos" id="goAct">Datos › Activos</a>.</div>':''}
  ${sup?`<div class="card"><h3 style="margin-top:0">Programar trabajo</h3><form id="fo" class="grid">
   <label>Tag del equipo<div><input name="tag" required autocomplete="off" placeholder="Ej. DP1-P-119-A"></div></label>
   <label>N° OM<input name="om" required inputmode="numeric" placeholder="4023…"></label>
@@ -135,7 +135,7 @@ function vInicio(){const u=me(),sup=isGestor(u),hoy=today(),MO=misOM();
   <div class="row" style="grid-column:1/-1"><button class="p">Agregar al programa</button><button type="button" id="imp">Importar programa (Excel/CSV)</button><button type="button" id="paste">Pegar desde Excel</button></div></form><input type="file" id="impf" accept=".xlsx,.xls,.csv,.txt" hidden></div>`:''}
  <div class="card"><div class="row"><h3 style="margin:0;flex:1 0 100%">Órdenes</h3>${[['hoy','Hoy y en curso'],['abiertas','Abiertas'],['todas','Todas']].map(([k,l])=>`<button class="s${progFilter===k?' p':''}" data-f="${k}">${l}</button>`).join('')}</div>
  <div id="ol">${list.map(oItem).join('')||'<p class="mut">No hay órdenes en este filtro. '+(sup?'Agregue la primera arriba o importe el programa del día.':'Su supervisor debe cargar el programa del día, o impórtelo desde Datos › Respaldo.')+'</p>'}</div></div>`;
- $$('[data-f]').forEach(b=>b.onclick=()=>{progFilter=b.dataset.f;vInicio()});const gl=$('#goLogo');if(gl)gl.onclick=()=>{dTab='empresa'};const ga=$('#goAct');if(ga)ga.onclick=()=>{dTab='activos'};
+ hookRescate();$$('[data-f]').forEach(b=>b.onclick=()=>{progFilter=b.dataset.f;vInicio()});const gl=$('#goLogo');if(gl)gl.onclick=()=>{dTab='empresa'};const ga=$('#goAct');if(ga)ga.onclick=()=>{dTab='activos'};
  $('#ol').onchange=e=>{const id=e.target.dataset.est;if(id){const o=S.ordenes.find(x=>x.id===id);o.estado=e.target.value;touch(o);save('ordenes');vInicio()}};
  $('#ol').onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;const o=S.ordenes.find(x=>x.id===b.dataset.id);oAction(b.dataset.a,o)};
  if(!sup)return;
@@ -149,6 +149,7 @@ function vInicio(){const u=me(),sup=isGestor(u),hoy=today(),MO=misOM();
  $('#paste').onclick=pasteProg}
 function confirmInline(m){toast(m);return true}
 function oItem(o){const x=eq(o.tag),av=avOf(o.om),pc=Math.max(0,Math.min(100,+o.avance||0)),sup=isGestor(me());if(o.estado==='Abierta')o.estado='Programada';
+ if(o.arch)return `<div class="item"><div class="t"><b>OM ${esc(o.om)} · ${esc(o.tag)}</b><span>${esc(o.desc||x?.denom||'')}</span><div class="mut">100 % el ${esc(fdate(o.arch.fin))} · archivada el ${esc(fdate(o.arch.f))}</div></div><span class="pill Cerrada">Archivada</span></div>`;
  return `<div class="item"><div class="t"><b>OM ${esc(o.om)} · ${esc(o.tag)}</b><span>${esc(o.desc||x?.denom||'')}</span><div class="mut">Inicio ${esc(fdate(o.fecha))} · ${esc(o.prioridad||'')} · ${esc((o.tecnicos||[]).map(t=>P(t)?.nombre?.split(' ')[0]||t).join(', ')||'sin técnicos')}</div>
  <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1;height:8px;border-radius:4px;background:var(--line)"><div style="width:${pc}%;height:100%;border-radius:4px;background:var(--acc)"></div></div><b style="font-size:14px">${pc}%</b></div>
  <div class="mut">${av.length?`${av.length} avance(s) · último ${esc(fdate(av.at(-1).fecha))}${av.at(-1).actividades?' · '+esc(av.at(-1).actividades.split('\n')[0].slice(0,70)):''}`:'Sin avances registrados'}</div>
@@ -178,22 +179,45 @@ const LABEL={avances:['Avances diarios','Reporte diario de avance'],reportes:['R
 function personalFrom(o){return (o?.tecnicos||[]).map(id=>{const p=P(id);return{fecha:o.fecha,ficha:p?.ficha||id,nombre:p?.nombre||'',horas:'',firma:null}})}
 function newDoc(col,o){const x=eq(o?.tag),u=me(),base={id:uid(),om:o?.om||'',tag:o?.tag||'',creado:nowStamp(),estado:'borrador'};let d;
  const hdr={desc:o?.desc||'',fi:o?.fecha||today(),ff:o?.fecha||today(),permiso:'',recIng:o?.recIng||'',unidad:x?.unidad||'',prioridad:o?.prioridad||'MEDIA',tipoEq:x?.tipo||o?.tipoEq||'',sup:o?.sup||(isSup(u)?u.id:''),personal:personalFrom(o)};
- if(col==='avances'){const prev=avOf(o?.om).at(-1);d={...base,fecha:today(),desc:o?.desc||'',unidad:x?.unidad||'',personal:personalFrom(o).map(p=>({...p,fecha:today()})),actividades:'',pendientes:prev?.pendientes||'',pct:prev?.pct||'',estadoOM:'En ejecución',fotos:[]};if(prev&&!d.personal.length)d.personal=prev.personal.map(p=>({...p,fecha:today(),horas:'',firma:null}))}
+ if(col==='avances'){const prev=avOf(o?.om).at(-1);d={...base,fecha:today(),desc:o?.desc||'',unidad:x?.unidad||'',personal:personalFrom(o).map(p=>({...p,fecha:today()})),actividades:'',pendientes:prev?.pendientes||'',pct:prev?.pct||'',permiso:'',estadoOM:'En ejecución',fotos:[]};if(prev&&!d.personal.length)d.personal=prev.personal.map(p=>({...p,fecha:today(),horas:'',firma:null}))}
  if(col==='reportes'){d={...base,...hdr,antecedentes:'',actividades:'',resultados:'',recomendaciones:'',fotos:[],firmaSup:null};fromAv(d)}
  if(col==='alin')d={...base,...hdr,tol:'0.05',runout:{m:{ee:[],ec:[],pc:[]},b:{ee:[],ec:[],pc:[]}},juegos:{r:[],a:[]},sal:[],dCubos:'',fijo:'',esf:{},bridas:{gs:[],gd:[]},pata:{sin:[],con:[],lai:[]},al:{rh:[],ah:[],rv:[],av:[]},obs:'',firmas:{}};
  if(col==='pedidos')d={...base,fecha:today(),titulo:o?.desc||'',desc:o?.desc||'',unidad:x?.unidad||'',solicitante:u?.id||'',almacen:S.config.almacen,items:[],obs:'',firma:null,supId:isSup(u)?u.id:(o?.sup||''),firmaSup:null};
  if(col==='tarjetas')d={...base,fecha:today(),planta:x?.planta||'',dep:S.config.dep,sistema:x?.sistema||'',producto:x?.producto||'',nl:'',sintoma:'',trabajo:o?.desc||'',recIng:o?.recIng||'',supId:isSup(u)?u.id:(o?.sup||'')};
  if(col==='sobre')d={...base,fecha:today(),filas:(o?.tecnicos||[]).map(id=>{const p=P(id);return{ficha:p?.ficha||id,nombre:p?.nombre||'',fecha:o.fecha,hi:'16:36',hf:'',motivo:motivoST(o,'')}}),actividad:'',aprobador:''};
  S[col].unshift(touch(d));save(col);return d}
-function fromAv(d,all){const av=avOf(d.om);if(!av.length)return 0;if(all||!d.avIds){if(all||!(d.actividades||'').trim()){d.avIds=[];d.personal=[];d.actividades='';d.fotos=[]}else d.avIds=av.filter(a=>d.ff&&a.fecha<=d.ff&&(d.actividades||'').includes(fdate(a.fecha))).map(a=>a.id)}
- const nw=av.filter(a=>!d.avIds.includes(a.id));if(!nw.length)return 0;
+/* Una fila por persona: primera y última fecha trabajadas, y suma de horas en la OM */
+function juntaPers(l){const o=[],ix={};for(const p of l||[]){const k=String(p.ficha||'').trim()||norm(p.nombre).trim(),q=k&&ix[k];if(!q){const n={...p};o.push(n);if(k)ix[k]=n;continue}
+  const f=[q.fecha,q.fin,p.fecha,p.fin].filter(Boolean).sort();q.fecha=f[0]||'';q.fin=f.length&&f.at(-1)!==f[0]?f.at(-1):'';
+  const a=num(q.horas),b=num(p.horas);if(b!=null)q.horas=String(Math.round(((a||0)+b)*100)/100);q.firma=q.firma||p.firma;q.nombre=q.nombre||p.nombre}
+ return o}
+/* Avances que cambiaron después de traerlos al reporte: guarda lo traído (avB texto, avP personal) y actualiza solo lo que nadie editó a mano */
+const bloqueAv=a=>`${fdate(a.fecha)} (avance ${a.pct||0} %):\n${(a.actividades||'').trim()}`;
+const persAv=(om,ids)=>juntaPers(avOf(om).filter(a=>ids.includes(a.id)).flatMap(a=>(a.personal||[]).map(p=>({...p,fecha:a.fecha}))));
+const kP=p=>String(p.ficha||'').trim()||norm(p.nombre).trim();
+const resP=l=>Object.fromEntries(l.filter(kP).map(p=>[kP(p),[p.fecha||'',p.fin||'',String(p.horas||''),p.firma?1:0].join('|')]));
+const anotaAv=d=>{d.avB=Object.fromEntries(avOf(d.om).filter(a=>d.avIds.includes(a.id)).map(a=>[a.id,bloqueAv(a)]));d.avP=resP(persAv(d.om,d.avIds))};
+const avCambio=d=>!!d.avB&&!!d.avIds&&(avOf(d.om).some(a=>d.avB[a.id]!=null&&d.avB[a.id]!==bloqueAv(a))||!igual(resP(persAv(d.om,Object.keys(d.avB))),d.avP));
+function refrescaAv(d){if(!avCambio(d))return null;let mano=0;
+ for(const a of avOf(d.om)){const v=d.avB[a.id],n=bloqueAv(a);if(v==null||v===n)continue;if((d.actividades||'').includes(v))d.actividades=d.actividades.replace(v,()=>n);else mano++}
+ for(const n of persAv(d.om,Object.keys(d.avB))){const k=kP(n);if(!k)continue;const q=d.personal.find(p=>kP(p)===k);if(!q){d.personal.push({...n});continue}
+  const v=(d.avP?.[k]||'').split('|');if((q.fecha||'')===v[0]&&(q.fin||'')===(v[1]||'')){q.fecha=n.fecha;q.fin=n.fin||''}if(!String(q.horas||'').trim()||String(q.horas)===v[2])q.horas=n.horas;q.firma=q.firma||n.firma}
+ anotaAv(d);return{mano}}
+const rango=p=>fdate(p.fecha)+(p.fin&&p.fin!==p.fecha?' - '+fdate(p.fin):'');
+/* Permiso del reporte: el del último día (el que llegó al 100 %), con "/ varios" si hubo más de uno. Respeta lo escrito a mano. */
+function permisoAv(d,forzar){const av=avOf(d.om).filter(a=>String(a.permiso||'').trim());if(!av.length)return false;const l=av.filter(a=>+a.pct>=100).at(-1)||av.at(-1);
+ const v=l.permiso.trim()+(new Set(av.map(a=>norm(a.permiso).trim())).size>1?' / varios':'');if(d.permiso===v||(!forzar&&d.permiso&&d.permiso!==d.permAuto))return false;d.permiso=d.permAuto=v;return true}
+function fromAv(d,all){const av=avOf(d.om);if(!av.length)return 0;permisoAv(d,all);if(all||!d.avIds){if(all||!(d.actividades||'').trim()){d.avIds=[];d.personal=[];d.actividades='';d.fotos=[]}else d.avIds=av.filter(a=>d.ff&&a.fecha<=d.ff&&(d.actividades||'').includes(fdate(a.fecha))).map(a=>a.id)}
+ d.personal=juntaPers(d.personal);
+ const nw=av.filter(a=>!d.avIds.includes(a.id));if(!nw.length)return 0;refrescaAv(d);
  d.fi=[d.fi,av[0].fecha].filter(Boolean).sort()[0];d.ff=av.at(-1).fecha;
- for(const a of nw){d.avIds.push(a.id);(a.personal||[]).forEach(p=>d.personal.push({...p,fecha:a.fecha}));
-  d.actividades=[(d.actividades||'').trim(),`${fdate(a.fecha)} (avance ${a.pct||0} %):\n${(a.actividades||'').trim()}`].filter(Boolean).join('\n\n');
+ for(const a of nw){d.avIds.push(a.id);(a.personal||[]).forEach(p=>d.personal.push({...p,fecha:a.fecha}));d.personal=juntaPers(d.personal);
+  d.actividades=[(d.actividades||'').trim(),bloqueAv(a)].filter(Boolean).join('\n\n');
   (a.fotos||[]).forEach(f=>d.fotos.push({src:f.src,path:f.path,cap:(f.cap?f.cap+' · ':'')+fdate(a.fecha)}))}
  const l=av.at(-1);const lin=`- Al ${fdate(l.fecha)}: avance acumulado ${l.pct||0} % · estado: ${l.estadoOM||'En ejecución'}.`;
  d.resultados=(d.resultados||'').split('\n').filter(x=>!/^- Al \d\d\.\d\d\.\d{4}: avance acumulado/.test(x)).concat(lin).join('\n').trim();
  if(l.pendientes&&!(d.recomendaciones||'').includes(l.pendientes.trim()))d.recomendaciones=[(d.recomendaciones||'').trim(),l.pendientes.trim()].filter(Boolean).join('\n');
+ if(all||d.avB||nw.length===av.length)anotaAv(d);
  return nw.length}
 function motivoST(o,act){const x=eq(o?.tag);const tipo=(x?.tipo||'equipo').toLowerCase().replace(/^./,c=>c.toUpperCase());return `Trabajos de mantenimiento correctivo en ${tipo} ${o?.tag||''}${act?' ('+act+')':''} de la unidad ${x?.unidad||''} con alta prioridad a solicitud del personal operativo.`}
 
@@ -213,7 +237,7 @@ function pickOM(cb){const ab=misOM().filter(o=>o.estado!=='Cerrada');const m=mod
 /* ===== Editor genérico ===== */
 const bloq=(col,d)=>d.estado==='aprobado'||(d.estado==='enviado'&&!isSup(me()));
 function redraw(col,d){if(EDIT?.id===d.id)openEditor(col,d.id,true)}
-function openEditor(col,id,keep){flush();const d=S[col].find(x=>x.id===id&&!x._del);if(!d){EDIT=null;return vList(col)}EDIT={col,id};
+function openEditor(col,id,keep){flush();const d=S[col].find(x=>x.id===id&&!x._del);if(!d){EDIT=null;return vList(col)}EDIT={col,id};if(col==='reportes'&&!bloq(col,d)&&permisoAv(d)){touch(d);save(col)}
  const y=scrollY,ae=document.activeElement,fk=keep&&ae?.closest?.('#ed')?ae.dataset.b:null,ss=fk&&ae.selectionStart!=null?[ae.selectionStart,ae.selectionEnd]:null,dt=keep&&!!$('#ed details[open]');
  const body={avances:edAV,reportes:edRC,alin:edAL,pedidos:edPM,tarjetas:edTC,sobre:edST}[col](d);
  app().innerHTML=`<div class="row"><button id="back">‹ Volver</button><span class="pill ${esc(d.estado)}">${esc(d.estado)}</span><span class="mut" id="sv">Se guarda solo</span></div><h2 style="margin-top:10px">${esc(LABEL[col][1])}</h2>${avisos(col,d)}<div id="ed">${body}</div>
@@ -244,14 +268,14 @@ function verCopias(col,d){const k=col+':'+d.id,m=modal(`<h3 style="margin-top:0"
  m.onclick=e=>{const a=e.target.dataset.a;if(a==='d'){COP=COP.filter(c=>c.k!==k);DB.set('copias',COP);redraw(col,d)}if(a)m.remove()}}
 const F=(lbl,k,d,o={})=>`<label${o.full?' style="grid-column:1/-1"':''}>${lbl}${o.ta?`<textarea data-b="${k}" rows="${o.rows||4}" placeholder="${esc(o.ph||'')}">${esc(getP(d,k))}</textarea>`:o.sel?`<select data-b="${k}">${o.sel.map(x=>`<option${x===getP(d,k)?' selected':''}>${esc(x)}</option>`).join('')}</select>`:`<${o.wrap?'div':'span'}${o.wrap?'':' style="display:contents"'}><input data-b="${k}" value="${esc(getP(d,k))}" type="${o.type||'text'}" ${o.ro?'readonly':''} ${o.im?`inputmode="${o.im}"`:''} ${o.id?`id="${o.id}"`:''} ${o.live?'data-live="1"':''} autocomplete="off" placeholder="${esc(o.ph||'')}"></${o.wrap?'div':'span'}>`}</label>`;
 const PRIOS=['ALTA','MEDIA','BAJA','EMERGENCIA'];
-function hdrFields(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('N° Permiso','permiso',d)}${F('Fecha inicio','fi',d,{type:'date'})}${F('Fecha fin','ff',d,{type:'date'})}${F('Descripción de la orden','desc',d,{full:1})}${F('Unidad','unidad',d,{id:'funi'})}${F('Tipo de equipo','tipoEq',d,{id:'ftipo'})}${F('Prioridad','prioridad',d,{sel:PRIOS})}${F('Rec. Ingeniería','recIng',d)}
+function hdrFields(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('N° Permiso de trabajo','permiso',d)}${F('Fecha inicio','fi',d,{type:'date'})}${F('Fecha fin','ff',d,{type:'date'})}${F('Descripción de la orden','desc',d,{full:1})}${F('Unidad','unidad',d,{id:'funi'})}${F('Tipo de equipo','tipoEq',d,{id:'ftipo'})}${F('Prioridad','prioridad',d,{sel:PRIOS})}${F('Rec. Ingeniería','recIng',d)}
  <label>Supervisor responsable<select data-b="sup">${optsP(sups(),d.sup)}</select></label></div>`}
 function hookHdr(d,ed,col){const fill=tag=>{const x=eq(tag);if(!x)return;d.unidad=x.unidad;d.tipoEq=x.tipo;if('ubicacion'in d){d.ubicacion=x.planta;const ub=$('#fubi',ed);if(ub)ub.value=x.planta}const u=$('#funi',ed),t=$('#ftipo',ed);if(u)u.value=d.unidad;if(t)t.value=d.tipoEq;if(col==='tarjetas'){d.planta=x.planta;d.sistema=d.sistema||x.sistema;d.producto=d.producto||x.producto;['planta','sistema','producto'].forEach(k=>{const i=$(`[data-b="${k}"]`,ed);if(i)i.value=d[k]})}save(col)};
  const ft=$('#ftag',ed),fo=$('#fom',ed);
  if(ft)suggest(ft,tagSrc,it=>{d.tag=it.value;fill(it.value)});
  if(fo)suggest(fo,omSrc,it=>{const o=it.o;d.om=o.om;d.tag=o.tag;if(ft)ft.value=o.tag;if('desc'in d&&!d.desc){d.desc=o.desc;const i=$('[data-b="desc"]',ed);if(i)i.value=o.desc}if(col==='tarjetas'&&!d.trabajo){d.trabajo=o.desc;$('[data-b="trabajo"]',ed).value=o.desc}fill(o.tag)})}
-function persTable(d){return `<div class="card"><h3 style="margin-top:0">Personal técnico</h3><div class="scroll"><table><tr><th>Fecha</th><th>Ficha</th><th>Apellidos y nombres</th><th>Horas</th><th>Firma</th><th></th></tr>
- ${d.personal.map((p,i)=>`<tr><td><input type="date" data-b="personal.${i}.fecha" value="${esc(p.fecha)}"></td><td><input data-b="personal.${i}.ficha" value="${esc(p.ficha)}" inputmode="numeric" data-fi="${i}"></td><td style="min-width:180px"><input data-b="personal.${i}.nombre" value="${esc(p.nombre)}" style="text-align:left"></td><td><input data-b="personal.${i}.horas" value="${esc(p.horas)}" inputmode="decimal"></td><td style="min-width:110px">${sigBox(p.firma,`data-sigp="${i}"`,'Firmar')}</td><td><button class="s d" data-rmp="${i}" aria-label="Quitar">✕</button></td></tr>`).join('')}</table></div>
+function persTable(d,rg){return `<div class="card"><h3 style="margin-top:0">Personal técnico</h3><div class="scroll"><table><tr>${rg?'<th>Primera fecha</th><th>Última fecha</th>':'<th>Fecha</th>'}<th>Ficha</th><th>Apellidos y nombres</th><th>${rg?'Total horas':'Horas'}</th><th>Firma</th><th></th></tr>
+ ${d.personal.map((p,i)=>`<tr><td><input type="date" data-b="personal.${i}.fecha" value="${esc(p.fecha)}"></td>${rg?`<td><input type="date" data-b="personal.${i}.fin" value="${esc(p.fin||p.fecha)}"></td>`:''}<td><input data-b="personal.${i}.ficha" value="${esc(p.ficha)}" inputmode="numeric" data-fi="${i}"></td><td style="min-width:180px"><input data-b="personal.${i}.nombre" value="${esc(p.nombre)}" style="text-align:left"></td><td><input data-b="personal.${i}.horas" value="${esc(p.horas)}" inputmode="decimal"></td><td style="min-width:110px">${sigBox(p.firma,`data-sigp="${i}"`,'Firmar')}</td><td><button class="s d" data-rmp="${i}" aria-label="Quitar">✕</button></td></tr>`).join('')}</table></div>
  <div class="row" style="margin-top:8px"><select id="addP" style="max-width:340px">${optsP(S.personal,'','+ agregar persona')}</select></div></div>`}
 const idp=p=>[p.ficha,p.nombre,p.fecha].join('|');
 function hookPers(col,d,ed){ed.addEventListener('click',async e=>{const s=e.target.closest('[data-sigp]');if(s){const i=+s.dataset.sigp,p=d.personal[i],k0=idp(p),pp=P(p.ficha);const v=await sigModal('Firma de '+(p.nombre||'técnico'),pp?.firma);if(v){const q=d.personal.includes(p)&&idp(p)===k0?p:d.personal.find(x=>idp(x)===k0);if(!q)return toast('Esa persona ya no está en la lista');q.firma=v;d.actualizado=Date.now();save(col);redraw(col,d)}}
@@ -260,7 +284,7 @@ function hookPers(col,d,ed){ed.addEventListener('click',async e=>{const s=e.targ
  ed.addEventListener('change',e=>{const i=e.target.dataset.fi;if(i!=null){const p=P(e.target.value);if(p){d.personal[i].nombre=p.nombre;save(col);redraw(col,d)}}})}
 
 /* --- Avance diario --- */
-function edAV(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('Fecha','fecha',d,{type:'date'})}${F('Descripción de la orden','desc',d,{full:1})}
+function edAV(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'fom',im:'numeric'})}${F('Tag','tag',d,{wrap:1,id:'ftag'})}${F('Fecha','fecha',d,{type:'date'})}${F('N° Permiso de trabajo','permiso',d,{ph:'Permiso de este día'})}${F('Descripción de la orden','desc',d,{full:1})}
  <label>% de avance acumulado<input data-b="pct" value="${esc(d.pct)}" type="number" min="0" max="100" inputmode="numeric" placeholder="0 a 100"></label>${F('Estado del trabajo','estadoOM',d,{sel:['En ejecución','Paralizada','Terminada']})}</div>
  ${persTable(d)}<div class="card grid">${F('Actividades realizadas hoy','actividades',d,{ta:1,full:1,rows:6,ph:'- Desmontaje de acoplamiento\n- …'})}${F('Pendientes / observaciones para el siguiente turno','pendientes',d,{ta:1,full:1,ph:'Ej. Falta rodamiento lado libre, en espera de almacén'})}</div>
  <div class="card"><h3 style="margin-top:0">Fotos del día</h3><div class="photos">${d.fotos.map((f,i)=>`<div>${fotoImg(f,i)}<button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
@@ -268,13 +292,13 @@ function edAV(d){return `<div class="card grid">${F('N° OM','om',d,{wrap:1,id:'
  <p class="mut">Al guardar, el % y el estado se reflejan en la OM del programa. El reporte final toma estos avances automáticamente.</p>`}
 
 /* --- Reporte correctivo --- */
-function edRC(d){const av=avOf(d.om),n=av.length,nw=av.filter(a=>!(d.avIds||[]).includes(a.id)).length;return (n?`<div class="card row"><span style="flex:1">Esta OM tiene <b>${n} avance(s) diario(s)</b>${nw?` · <b style="color:var(--acc)">${nw} nuevo(s) sin incluir</b>`:' · todos incluidos'}.</span><button id="fromAv"${nw?' class="p"':''}>Traer avances diarios</button></div>`:'')+hdrFields(d)+persTable(d)+`<div class="card grid">${F('Antecedentes (situación encontrada)','antecedentes',d,{ta:1,full:1,ph:'- Se reporta…'})}${F('Actividades correctivas ejecutadas','actividades',d,{ta:1,full:1,rows:8,ph:'- Aplicación de LOTO para bloqueo del equipo\n- …'})}${F('Resultados y conclusiones','resultados',d,{ta:1,full:1,ph:'- Equipo operativo, con prueba funcional exitosa.'})}${F('Recomendaciones','recomendaciones',d,{ta:1,full:1})}</div>
+function edRC(d){const av=avOf(d.om),n=av.length,nw=av.filter(a=>!(d.avIds||[]).includes(a.id)).length,cb=avCambio(d);return (n?`<div class="card row"><span style="flex:1">Esta OM tiene <b>${n} avance(s) diario(s)</b>${nw?` · <b style="color:var(--acc)">${nw} nuevo(s) sin incluir</b>`:cb?' · <b style="color:var(--acc)">se corrigieron después de traerlos</b>':' · todos incluidos'}.</span>${cb?'<button id="refAv" class="p">Actualizar con las correcciones</button>':''}<button id="fromAv"${nw?' class="p"':''}>Traer avances diarios</button></div>`:'')+hdrFields(d)+persTable(d,1)+`<div class="card grid">${F('Antecedentes (situación encontrada)','antecedentes',d,{ta:1,full:1,ph:'- Se reporta…'})}${F('Actividades correctivas ejecutadas','actividades',d,{ta:1,full:1,rows:8,ph:'- Aplicación de LOTO para bloqueo del equipo\n- …'})}${F('Resultados y conclusiones','resultados',d,{ta:1,full:1,ph:'- Equipo operativo, con prueba funcional exitosa.'})}${F('Recomendaciones','recomendaciones',d,{ta:1,full:1})}</div>
  <div class="card"><h3 style="margin-top:0">Registro fotográfico</h3><div class="photos">${d.fotos.map((f,i)=>`<div>${fotoImg(f,i)}<button class="s" data-rmf="${i}">✕</button><input data-b="fotos.${i}.cap" value="${esc(f.cap||'')}" placeholder="Descripción"></div>`).join('')}</div><label style="margin-top:8px"><button type="button" id="addF">+ Agregar fotos</button></label><input type="file" id="ff" accept="image/*" multiple hidden></div>
  <div class="card"><h3 style="margin-top:0">Firma supervisor responsable</h3>${sigBox(d.firmaSup,'id="sigS"',isSup(me())?'Tocar para firmar (supervisor)':'Pendiente de revisión del supervisor')}</div>`}
 const fotoImg=(f,i)=>f.src?`<img src="${esc(f.src)}" alt="foto ${i+1}">`:'<div class="mut" style="aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);border-radius:6px">Descargando…</div>';
 function hookPhotos(col,d,ed){const b=$('#addF',ed);if(!b)return;b.onclick=()=>$('#ff',ed).click();$('#ff',ed).onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;await flush();toast(fs.length>1?`Agregando ${fs.length} fotos…`:'Agregando foto…');let mal=0;for(const f of fs){try{const src=await fileToData(f,1280);d.fotos.push({src,cap:''});d.actualizado=Date.now();await save(col)}catch(_){mal++}}if(mal)toast(`${mal} foto(s) no se pudieron leer`);redraw(col,d)};
  ed.addEventListener('click',e=>{const i=e.target.dataset.rmf;if(i!=null){d.fotos.splice(+i,1);save(col);redraw(col,d)}})}
-function hookSupSig(col,d,ed,key='firmaSup',sel='#sigS'){const s=$(sel,ed);if(!s)return;s.onclick=async()=>{const u=me();if(!isSup(u))return toast('Solo un supervisor puede firmar aquí');const v=await sigModal('Firma de '+u.nombre,u.firma);if(v){d[key]=v;if(key==='firmaSup'){d.supFirmo=u.id;d.sup=d.sup||u.id}save(col);redraw(col,d)}}}
+function hookSupSig(col,d,ed,key='firmaSup',sel='#sigS'){const s=$(sel,ed);if(!s)return;s.onclick=async()=>{const u=me();if(!isSup(u))return toast('Solo un supervisor puede firmar aquí');const v=await sigModal('Firma de '+u.nombre,u.firma);if(v){d[key]=v;if(key==='firmaSup'){d.supFirmo=u.id;d.supN=u.nombre;d.supF=u.ficha||'';d.sup=d.sup||u.id}save(col);redraw(col,d)}}}
 
 /* --- Alineamiento: informe del equipo láser (PDF) --- */
 const PJ='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
@@ -282,7 +306,7 @@ async function loadPdfjs(){if(!window.pdfjsLib)await new Promise((r,j)=>{const s
 async function pdfPages(f,max=12){const L=await loadPdfjs();const doc=await L.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,standardFontDataUrl:PJ+'standard_fonts/',cMapUrl:PJ+'cmaps/',cMapPacked:true}).promise;const out=[];
  for(let i=1;i<=Math.min(doc.numPages,max);i++){const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:1754/Math.max(v0.width,v0.height)});const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);await pg.render({canvasContext:c.getContext('2d'),viewport:vp,background:'#fff'}).promise;out.push(c.toDataURL('image/jpeg',.85));c.width=c.height=0}
  const n=doc.numPages;doc.destroy();return{out,n}}
-function laserCard(d){const l=d.laser;return `<div class="card"><h3 style="margin-top:0">Informe del equipo láser</h3>${l?`<p><b>${esc(l.nombre)}</b> · ${(d.fotos||[]).length} de ${esc(l.paginas)} página(s) · ${esc(l.fecha)}</p><div class="photos">${(d.fotos||[]).map((f,i)=>`<div>${fotoImg(f,i)}</div>`).join('')}</div><div class="row" style="margin-top:8px"><button id="lasB">Reemplazar PDF</button><button id="lasX" class="d">Quitar</button></div>`:`<p class="mut">Si midió con equipo láser, cargue el PDF que genera. Se adjunta completo al reporte y no hace falta llenar las tablas.</p><button id="lasB">Cargar informe láser (PDF)</button>`}<input type="file" id="lasF" accept="application/pdf,.pdf" hidden></div>`}
+function laserCard(d){const l=d.laser;return `<div class="card"><h3 style="margin-top:0">Informe del equipo láser</h3>${l?`<p><b>${esc(l.nombre)}</b> · ${(d.fotos||[]).length} de ${esc(l.paginas)} página(s) · ${esc(l.fecha)}</p><div class="photos">${(d.fotos||[]).map((f,i)=>`<div>${fotoImg(f,i)}</div>`).join('')}</div><div class="row" style="margin-top:8px"><button id="lasB">Reemplazar PDF</button><button id="lasX" class="d">Quitar</button></div>`:`<p class="mut">Si midió con equipo láser, cargue el PDF que genera. El reporte sale con una carátula y el informe completo desde la hoja 2; no hace falta llenar las tablas.</p><button id="lasB">Cargar informe láser (PDF)</button>`}<input type="file" id="lasF" accept="application/pdf,.pdf" hidden></div>`}
 function hookLaser(col,d,ed){$('#lasB',ed).onclick=()=>$('#lasF',ed).click();
  $('#lasF',ed).onchange=async e=>{const f=e.target.files[0];if(!f)return;await flush();toast('Leyendo el PDF…');let r;try{r=await pdfPages(f)}catch(er){console.warn(er);return toast(er.name==='PasswordException'?'El PDF tiene contraseña. Expórtelo sin contraseña.':er.message==='red'?'Falta internet para leer el PDF la primera vez':'No se pudo leer ese PDF')}
   if(bloq(col,d))return toast('El documento ya no se puede editar');d.fotos=r.out.map((src,i)=>({src,cap:'Página '+(i+1)}));d.laser={nombre:f.name,paginas:r.n,fecha:nowStamp()};touch(d);await save(col);toast(r.n>r.out.length?`Se cargaron las primeras ${r.out.length} de ${r.n} páginas`:`Informe láser cargado: ${r.n} página(s)`);redraw(col,d)};
@@ -290,7 +314,8 @@ function hookLaser(col,d,ed){$('#lasB',ed).onclick=()=>$('#lasF',ed).click();
 
 /* --- Alineamiento --- */
 function rowIn(path,n,d,live=1){return Array.from({length:n},(_,i)=>`<td><input data-b="${path}.${i}" value="${esc(getP(d,path+'.'+i)??'')}" inputmode="decimal" ${live?'data-live="1"':''}></td>`).join('')}
-function edAL(d){const A=['0°','90°','180°','270°'];const las=!!d.laser;return hdrFields(d)+persTable(d)+laserCard(d)+(las?'<details style="margin-bottom:12px"><summary style="padding:10px 0;cursor:pointer">Agregar también mediciones manuales (opcional)</summary>':'')+`
+function edAL(d){const A=['0°','90°','180°','270°'];const apr=`<div class="card"><h3 style="margin-top:0">Aprobado por (supervisor)</h3>${sigBox(d.firmas.apr,'data-sga="apr"',isSup(me())?'Tocar para firmar (supervisor)':'Pendiente de revisión del supervisor')}</div>`,obs=`<div class="card grid">${F('Observaciones y recomendaciones','obs',d,{ta:1,full:1})}</div>`,ini=hdrFields(d)+persTable(d)+laserCard(d);
+ if(d.laser)return ini+obs+apr;return ini+`
  <div class="card"><h3 style="margin-top:0">Lectura de desviaciones eje – acoplamiento (mm)</h3><label style="max-width:220px">Tolerancia máx. (mm)<input data-b="tol" value="${esc(d.tol)}" inputmode="decimal" data-live="1"></label>
  <div class="scroll" style="margin-top:8px"><table id="tRun"><tr><th rowspan="2">Runout</th><th colspan="4">Equipo motriz</th><th colspan="4">Equipo conducido</th></tr><tr>${A.map(a=>`<th>${a}</th>`).join('')}${A.map(a=>`<th>${a}</th>`).join('')}</tr>
  ${[['ee','Excentricidad del eje'],['ec','Excentricidad del cubo'],['pc','Perpendicularidad del cubo']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('runout.m.'+k,4,d)}${rowIn('runout.b.'+k,4,d)}</tr>`).join('')}</table></div>
@@ -301,9 +326,8 @@ function edAL(d){const A=['0°','90°','180°','270°'];const las=!!d.laser;retu
  <div class="scroll" style="margin-top:8px"><table><tr><th>Punto</th>${[1,2,3,4,5,6,7,8].map(i=>`<th>${i}</th>`).join('')}<th>Máx</th><th>Δ</th></tr><tr><th>Gap succión</th>${rowIn('bridas.gs',8,d)}<td id="gsM"></td><td id="gsD"></td></tr><tr><th>Gap descarga</th>${rowIn('bridas.gd',8,d)}<td id="gdM"></td><td id="gdD"></td></tr></table></div>
  <div class="grid" style="margin-top:8px">${F('¿Pernos de succión pasan libremente?','bridas.ps',d,{sel:['','SI','NO']})}${F('¿Pernos de descarga pasan libremente?','bridas.pd',d,{sel:['','SI','NO']})}</div><p class="mut">Nota 02: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.</p></div>
  <div class="card"><h3 style="margin-top:0">Medición de pata coja (mm)</h3><div class="scroll"><table><tr><th>N° pata</th><th>1</th><th>2</th><th>3</th><th>4</th></tr><tr><th>Sin lainas</th>${rowIn('pata.sin',4,d,0)}</tr><tr><th>Con lainas</th>${rowIn('pata.con',4,d,0)}</tr><tr><th>Lainas instaladas</th>${rowIn('pata.lai',4,d,0)}</tr></table></div></div>
- ${las?'</details>':''}<div class="card"><h3 style="margin-top:0">Alineamiento de ejes (mm)</h3>${las?'<p class="mut">Opcional: copie aquí los valores inicial y final del informe láser para que salgan en la primera hoja.</p>':''}<div class="scroll"><table id="tAl"><tr><th></th><th>Inicial</th><th>Final</th></tr>${[['rh','Radial horizontal'],['ah','Angular horizontal'],['rv','Radial vertical'],['av','Angular vertical']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('al.'+k,2,d)}</tr>`).join('')}</table></div><p class="mut" id="alMsg"></p></div>
- <div class="card grid">${F('Observaciones y recomendaciones','obs',d,{ta:1,full:1})}</div>
- <div class="card grid"><div><b>Elaborado por</b>${sigBox(d.firmas.elab,'data-sga="elab"')}</div><div><b>Revisado por</b>${sigBox(d.firmas.rev,'data-sga="rev"')}</div><div><b>Aprobado por (supervisor)</b>${sigBox(d.firmas.apr,'data-sga="apr"')}</div></div>`}
+ <div class="card"><h3 style="margin-top:0">Alineamiento de ejes (mm)</h3><div class="scroll"><table id="tAl"><tr><th></th><th>Inicial</th><th>Final</th></tr>${[['rh','Radial horizontal'],['ah','Angular horizontal'],['rv','Radial vertical'],['av','Angular vertical']].map(([k,l])=>`<tr><th style="text-align:left">${l}</th>${rowIn('al.'+k,2,d)}</tr>`).join('')}</table></div><p class="mut" id="alMsg"></p></div>
+ ${obs}${apr}`}
 const num=v=>{const n=parseFloat(String(v??'').replace(',','.'));return isNaN(n)?null:n};
 function liveCalc(col,d){if(col==='alin'){const tol=num(d.tol)??0.05;const ed=$('#ed');
   for(const k of ['gs','gd']){const v=(d.bridas[k]||[]).map(num).filter(x=>x!=null);const M=v.length?Math.max(...v):'',D=v.length?(Math.max(...v)-Math.min(...v)):'';const a=$('#'+k+'M'),b=$('#'+k+'D');if(a){a.textContent=M===''?'':M.toFixed(2);b.textContent=D===''?'':D.toFixed(2)}}
@@ -340,10 +364,10 @@ function edST(d){return `<div class="card grid">${F('Fecha del documento','fecha
 function hook(col,d,ed){
  if(col==='reportes'||col==='alin'||col==='avances'){hookHdr(d,ed,col);hookPers(col,d,ed)}
  if(col==='avances'){hookPhotos(col,d,ed);ed.addEventListener('change',()=>syncOM(d.om))}
- if(col==='reportes'){const fb=$('#fromAv',ed);if(fb)fb.onclick=()=>{const m=modal(`<h3 style="margin-top:0">Traer avances diarios</h3><p><b>Agregar los nuevos</b> suma al reporte solo los avances que aún no están: personal, actividades ejecutadas, fotos, avance acumulado en conclusiones y pendientes en recomendaciones. Lo que usted ya escribió se mantiene.</p><p class="mut"><b>Rehacer desde cero</b> reemplaza personal, actividades y fotos con todos los avances.</p><div class="row"><button data-a="n">Cancelar</button><button data-a="all">Rehacer desde cero</button><button class="p" data-a="y">Agregar los nuevos</button></div>`);m.onclick=e=>{const k=e.target.dataset.a;if(k==='y'||k==='all'){const n=fromAv(d,k==='all');save(col);redraw(col,d);toast(n?`${n} avance(s) agregados al reporte`:'No hay avances nuevos')}if(k)m.remove()}}}
+ if(col==='reportes'){const rb=$('#refAv',ed);if(rb)rb.onclick=()=>{const r=refrescaAv(d);if(!r)return;touch(d);save(col);redraw(col,d);toast(r.mano?`Actualizado. ${r.mano} avance(s) tienen actividades editadas a mano aquí: revíselas.`:'Reporte actualizado con las correcciones')};const fb=$('#fromAv',ed);if(fb)fb.onclick=()=>{const m=modal(`<h3 style="margin-top:0">Traer avances diarios</h3><p><b>Agregar los nuevos</b> suma al reporte solo los avances que aún no están: personal, actividades ejecutadas, fotos, avance acumulado en conclusiones y pendientes en recomendaciones. Lo que usted ya escribió se mantiene.</p><p class="mut"><b>Rehacer desde cero</b> reemplaza personal, actividades y fotos con todos los avances.</p><div class="row"><button data-a="n">Cancelar</button><button data-a="all">Rehacer desde cero</button><button class="p" data-a="y">Agregar los nuevos</button></div>`);m.onclick=e=>{const k=e.target.dataset.a;if(k==='y'||k==='all'){const n=fromAv(d,k==='all');save(col);redraw(col,d);toast(n?`${n} avance(s) agregados al reporte`:'No hay avances nuevos')}if(k)m.remove()}}}
  if(col==='reportes'){hookPhotos(col,d,ed);hookSupSig(col,d,ed)}
  if(col==='alin')hookLaser(col,d,ed);
- if(col==='alin')ed.addEventListener('click',async e=>{const k=e.target.closest('[data-sga]')?.dataset.sga;if(!k)return;const u=me();if(k==='apr'&&!isSup(u))return toast('Solo un supervisor aprueba');const v=await sigModal('Firma de '+(u?.nombre||''),u?.firma);if(v){d.firmas[k]=v;d.firmas[k+'N']=u?.nombre||'';save(col);redraw(col,d)}});
+ if(col==='alin')ed.addEventListener('click',async e=>{const k=e.target.closest('[data-sga]')?.dataset.sga;if(!k)return;const u=me();if(k==='apr'&&!isSup(u))return toast('Solo un supervisor aprueba');const v=await sigModal('Firma de '+(u?.nombre||''),u?.firma);if(v){d.firmas[k]=v;d.firmas[k+'N']=u?.nombre||'';d.supFirmo=u.id;d.supN=u.nombre;d.supF=u.ficha||'';save(col);redraw(col,d)}});
  if(col==='pedidos'){hookHdr(d,ed,col);const ms=$('#msq',ed);suggest(ms,matSrc,it=>{d.items.push({codigo:it.m.codigo,desc:it.m.desc,um:it.m.um,cant:'1',obs:''});save(col);redraw(col,d)});
   $('#addM',ed).onclick=()=>{d.items.push({codigo:'',desc:ms.value||'',um:'UND',cant:'1',obs:''});save(col);redraw(col,d)};
   ed.addEventListener('click',async e=>{const i=e.target.dataset.rmi;if(i!=null){d.items.splice(+i,1);save(col);redraw(col,d)}});
@@ -369,13 +393,13 @@ function actions(col,d){const sup=isSup(me()),rev=['avances','reportes','alin','
  if(!PROFILE)b+='<button data-a="json">Enviar datos (.json)</button>';if(e!=='aprobado'&&!bloq(col,d)||sup)b+='<button class="d" data-a="del">Borrar</button>';return b}
 const pide=(html,ok)=>new Promise(r=>{const m=modal(`${html}<div class="row" style="margin-top:10px"><button data-a="n">Cancelar</button><button class="p" data-a="y">${ok}</button></div>`);m.onclick=e=>{const a=e.target.dataset.a;if(!a)return;const t=$('textarea',m)?.value.trim();m.remove();r(a==='y'?(t??true):null)}});
 async function docAction(a,col,d){const u=me();await flush();
- if(a==='save'){const ok=await save(col);if(!ok)return;setSaved();if(Cloud.on()&&navigator.onLine){toast('Guardado en el teléfono. Subiendo a la nube…');Cloud.sync()}else toast(Cloud.on()?'Guardado en el teléfono. Se subirá cuando haya internet':'Guardado en el teléfono');return}
+ if(a==='save'){const ok=await save(col);if(!ok)return;setSaved();if(Cloud.on()&&navigator.onLine){setSaved('Subiendo a la nube…');await Cloud.sync();const q=S[col].find(r=>r.id===d.id),bien=q&&!isDirty(col,q);if(EDIT?.id===d.id)setSaved(bien?'✓ Guardado en la nube '+new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'⚠ Falta subir a la nube');toast(bien?'Guardado en la nube. Ya se ve en sus otros equipos':'Guardado en este equipo, pero aún no sube a la nube. No cierre la app; se reintenta sola')}else toast(Cloud.on()?'Guardado en el teléfono. Se subirá cuando haya internet':'Guardado en el teléfono');return}
  if(a==='fix'){d.estado='borrador';touch(d);save(col);toast('Ya puede corregir. Recuerde volver a enviarlo.');return redraw(col,d)}
  if(a==='back'){const t=await pide('<h3 style="margin-top:0">Devolver al técnico</h3><label>¿Qué debe corregir?<textarea rows="4"></textarea></label>','Devolver');if(t==null)return;if(d.estado!=='enviado')return toast('El documento cambió de estado');d.estado='borrador';d.nota={t:t||'Revisar y volver a enviar.',por:u.nombre,f:nowStamp()};touch(d);save(col);toast('Devuelto al técnico');return redraw(col,d)}
  if(a==='send'){const falt=(d.personal||[]).filter(p=>!p.firma).length;if(col!=='pedidos'&&!d.personal.length)return toast('Agregue al personal técnico');if(col==='pedidos'&&!d.items.length)return toast('Agregue materiales');if(falt)return toast(`Faltan ${falt} firma(s) del personal`);d.estado='enviado';d.enviado=nowStamp();touch(d);save(col);if(col==='avances')syncOM(d.om);toast(Cloud.on()?(navigator.onLine?'Enviado al supervisor':'Listo. Se enviará al supervisor cuando haya internet'):'Listo. Envíe el .json o el PDF al supervisor si usa otro teléfono');Cloud.soon();return redraw(col,d)}
  if(a==='appr'){if(!isSup(u))return;if(d.estado==='borrador'&&['avances','reportes','alin','pedidos'].includes(col)&&!await pide('<p>Este documento sigue en borrador: el técnico aún no lo envió a revisión. ¿Darle V°B° de todas formas?</p>','Dar V°B°'))return;if(col==='avances'){let v=u.firma;if(!v){v=await sigModal('Firma de '+u.nombre+' (no tiene firma registrada en Datos › Personal)',null);if(!v)return}d.firmaSup=v;d.supN=u.nombre}if(col==='reportes'&&!d.firmaSup||col==='pedidos'&&!d.firmaSup){const v=await sigModal('Firma de '+u.nombre,u.firma);if(!v)return;d.firmaSup=v}
   if(col==='alin'&&!d.firmas.apr){const v=await sigModal('Firma de '+u.nombre,u.firma);if(!v)return;d.firmas.apr=v;d.firmas.aprN=u.nombre}
-  d.estado='aprobado';d.aprobado=nowStamp();d.supFirmo=u.id;if(col==='pedidos')d.supId=u.id;if(col==='reportes'){const o=S.ordenes.find(x=>x.om===d.om);if(o&&o.estado!=='Cerrada'){o.estado='Terminada';o.avance=100;touch(o);save('ordenes')}}if(!d.sup&&'sup'in d)d.sup=u.id;touch(d);save(col);toast('V°B° dado. Quedó firmado y cerrado con sus cambios.');return redraw(col,d)}
+  d.estado='aprobado';d.aprobado=nowStamp();d.supFirmo=u.id;d.supN=u.nombre;d.supF=u.ficha||'';if(col==='pedidos')d.supId=u.id;if(col==='reportes'){const o=S.ordenes.find(x=>x.om===d.om);if(o&&o.estado!=='Cerrada'){o.estado='Terminada';o.avance=100;touch(o);save('ordenes')}}if(!d.sup&&'sup'in d)d.sup=u.id;touch(d);save(col);toast('V°B° dado. Quedó firmado y cerrado con sus cambios.');return redraw(col,d)}
  if(a==='reopen'){d.estado=['avances','reportes','alin','pedidos'].includes(col)?'enviado':'borrador';if(col==='avances'){d.firmaSup=null;d.supN=''}touch(d);save(col);return redraw(col,d)}
  if(a==='pdf'){if(!window.jspdf)return toast('No se cargó el generador de PDF. Abra la app con internet una vez.');try{const doc=PDF[col](d);addFooters(doc,d,col);const name=`${col==='avances'?'':''}${{avances:'AVANCE',reportes:'RC',alin:'ALIN',pedidos:'PEDIDO',tarjetas:'TARJETA',sobre:'SOBRETIEMPO'}[col]}_${d.om||''}_${d.tag||fdate(d.fecha)}_${col==='avances'?fdate(d.fecha):''}.pdf`.replace(/[^\w.-]+/g,'_');offerFile(name,doc.output('blob'),'PDF listo')}catch(e){console.error(e);toast('Error al generar PDF: '+e.message)}}
  if(a==='csv'){const rows=[['ODT','MATERIAL','DESCRIPCION','CANTIDAD','UM','CENTRO','ALMACEN','EQUIPO','OBSERVACIONES'],...d.items.map(i=>[d.om,i.codigo,i.desc,i.cant,i.um,S.config.centroSAP,d.almacen,d.tag,i.obs||''])];offerFile(`PEDIDO_${d.om||'sinOM'}.csv`,new Blob(['﻿'+rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\r\n')],{type:'text/csv'}),'CSV listo para carga')}
@@ -383,18 +407,18 @@ async function docAction(a,col,d){const u=me();await flush();
  if(a==='del'){const m=modal(`<p>¿Borrar este documento? No se puede deshacer.</p><div class="row"><button data-a="n">Cancelar</button><button class="p" data-a="y">Borrar</button></div>`);m.onclick=e=>{if(e.target.dataset.a==='y'){d._del=1;touch(d);save(col);EDIT=null;vList(col)}if(e.target.dataset.a)m.remove()}}}
 
 /* ===== Resumen de OM ===== */
-const RF={est:'activas',av:'todos',sinRep:false,q:''};
+const RF={vista:'ordenes',est:'activas',av:'todos',sinRep:false,q:''};
 function repOf(om){const r=live('reportes').filter(x=>x.om===om);return r.find(x=>x.estado==='aprobado')||r.find(x=>x.estado==='enviado')||r[0]||null}
-function repEstado(o){const r=repOf(o.om);if(!r)return{k:'sin',t:'Sin reporte',c:'bad'};if(r.estado==='aprobado')return{k:'ok',t:'Reporte aprobado',c:'aprobado',r};if(r.estado==='enviado')return{k:'env',t:'Reporte por aprobar',c:'enviado',r};return{k:'bor',t:'Reporte en borrador',c:'borrador',r}}
+function repEstado(o){if(o.arch)return{k:'ok',t:o.arch.rep||'Archivada',c:'aprobado'};const r=repOf(o.om);if(!r)return{k:'sin',t:'Sin reporte',c:'bad'};if(r.estado==='aprobado')return{k:'ok',t:'Reporte aprobado',c:'aprobado',r};if(r.estado==='enviado')return{k:'env',t:'Reporte por aprobar',c:'enviado',r};return{k:'bor',t:'Reporte en borrador',c:'borrador',r}}
 const pct=o=>Math.max(0,Math.min(100,+o.avance||0));
 const AVR={todos:['Todo avance',()=>true],'0':['0 %',p=>p===0],'1-49':['1–49 %',p=>p>0&&p<50],'50-99':['50–99 %',p=>p>=50&&p<100],'100':['100 %',p=>p===100]};
 const ESTF={activas:['Abiertas y en curso',o=>o.estado!=='Cerrada'],...Object.fromEntries(EST.map(e=>[e,[e,o=>o.estado===e]])),todas:['Todas',()=>true]};
-const falta=o=>(pct(o)===100||o.estado==='Terminada')&&repEstado(o).k!=='ok';
+const falta=o=>!o.arch&&(pct(o)===100||o.estado==='Terminada')&&repEstado(o).k!=='ok';
 function resumenData(){const q=norm(RF.q);return misOM().filter(o=>ESTF[RF.est][1](o)&&AVR[RF.av][1](pct(o))&&(!RF.sinRep||falta(o))&&(!q||norm([o.om,o.tag,o.desc].join(' ')).includes(q))).sort((a,b)=>(falta(b)-falta(a))||pct(b)-pct(a)||(b.fecha||'').localeCompare(a.fecha||''))}
 const dias=f=>f?Math.max(0,Math.round((new Date(today()+'T12:00')-new Date(f+'T12:00'))/864e5)):'';
-function vResumen(){const all=misOM(),ab=all.filter(o=>o.estado!=='Cerrada');const L=resumenData();
+function vResumen(){if(RF.vista==='corte')return vCorte();const all=misOM(),ab=all.filter(o=>o.estado!=='Cerrada');const L=resumenData();
  const K=[['abiertas',ab.length,'activas','todos',false],['programadas',ab.filter(o=>o.estado==='Programada').length,'Programada','todos',false],['en ejecución',ab.filter(o=>o.estado==='En ejecución').length,'En ejecución','todos',false],['paralizadas',ab.filter(o=>o.estado==='Paralizada').length,'Paralizada','todos',false],['al 100 %',ab.filter(o=>pct(o)===100).length,'activas','100',false],['100 % sin reporte aprobado',all.filter(falta).length,'todas','todos',true]];
- app().innerHTML=`<h2>Resumen de órdenes</h2>
+ app().innerHTML=`<h2>Resumen de órdenes</h2>${tabsRes()}
  <div class="stats" style="margin-bottom:12px">${K.map(([l,v,e,a,s],i)=>`<button class="card" data-k="${i}" style="text-align:left;margin:0;${i===5&&v?'border-color:#d33':''}"><div class="big" style="font-size:32px;${i===5&&v?'color:#d33':''}">${v}</div><div class="mut">${l}</div></button>`).join('')}</div>
  <div class="card"><div class="grid"><label>Estado de la OM<select id="fE">${Object.entries(ESTF).map(([k,[l]])=>`<option value="${esc(k)}"${k===RF.est?' selected':''}>${l}</option>`).join('')}</select></label>
  <label>Avance<select id="fA">${Object.entries(AVR).map(([k,[l]])=>`<option value="${k}"${k===RF.av?' selected':''}>${l}</option>`).join('')}</select></label>
@@ -402,12 +426,12 @@ function vResumen(){const all=misOM(),ab=all.filter(o=>o.estado!=='Cerrada');con
  <label class="row" style="margin-top:10px;color:var(--ink);font-size:15px"><input type="checkbox" id="fS" style="width:auto"${RF.sinRep?' checked':''}> Solo OM al 100 % sin reporte de ejecución aprobado</label>
  <div class="row" style="margin-top:10px"><span class="mut" style="flex:1">${L.length} OM en la lista</span><button id="rPdf">PDF del resumen</button></div></div>
  <div class="card">${L.map(oRes).join('')||'<p class="mut">No hay órdenes con esos filtros.</p>'}</div>`;
- $$('[data-k]').forEach(b=>b.onclick=()=>{const k=K[+b.dataset.k];Object.assign(RF,{est:k[2],av:k[3],sinRep:k[4]});vResumen()});
+ hookTabs();$$('[data-k]').forEach(b=>b.onclick=()=>{const k=K[+b.dataset.k];Object.assign(RF,{est:k[2],av:k[3],sinRep:k[4]});vResumen()});
  $('#fE').onchange=e=>{RF.est=e.target.value;vResumen()};$('#fA').onchange=e=>{RF.av=e.target.value;vResumen()};$('#fS').onchange=e=>{RF.sinRep=e.target.checked;vResumen()};
  $('#fQ').oninput=e=>{RF.q=e.target.value;clearTimeout(vResumen.t);vResumen.t=setTimeout(()=>{vResumen();const i=$('#fQ');i.focus();i.setSelectionRange(i.value.length,i.value.length)},300)};
  $('#rPdf').onclick=()=>resumenPdf(L);
  app().onclick=e=>{const b=e.target.closest('button[data-ra]');if(!b)return;const o=S.ordenes.find(x=>x.id===b.dataset.id);if(b.dataset.ra==='rep'){const r=repOf(o.om);return r?go('reportes',r.id):oAction('rc',o)}if(b.dataset.ra==='av'){location.hash='avances';listQ.avances=o.om;return}oAction(b.dataset.ra,o)}}
-function oRes(o){const p=pct(o),re=repEstado(o),av=avOf(o.om),f=falta(o),n=c=>live(c).filter(d=>d.om===o.om).length;
+function oRes(o){if(o.arch)return oItem(o);const p=pct(o),re=repEstado(o),av=avOf(o.om),f=falta(o),n=c=>live(c).filter(d=>d.om===o.om).length;
  const docs=[['Avances',av.length],['Pedidos',n('pedidos')],['Tarjeta',n('tarjetas')],['Alineam.',n('alin')],['Sobretiempo',n('sobre')]].filter(x=>x[1]).map(([l,v])=>`${l} ${v}`).join(' · ');
  return `<div class="item"${f?' style="background:light-dark(#fff4f4,#2a1515);margin:0 -14px;padding:12px 14px"':''}><div class="t"><div class="row" style="justify-content:space-between"><b>OM ${esc(o.om)} · ${esc(o.tag)}</b><span class="pill ${pillC(o.estado)}">${esc(o.estado)}</span></div>
  <span>${esc(o.desc||eq(o.tag)?.denom||'')}</span>
@@ -425,6 +449,127 @@ function resumenPdf(L){if(!window.jspdf)return toast('No se cargó el generador 
   alternateRowStyles:{fillColor:[248,250,252]},columnStyles:{0:{cellWidth:8,halign:'center'},1:{cellWidth:20,halign:'center'},2:{cellWidth:26},4:{cellWidth:44},5:{cellWidth:17,halign:'center'},6:{cellWidth:10,halign:'center'},7:{cellWidth:22},8:{cellWidth:28},9:{cellWidth:18,halign:'center'},10:{cellWidth:30}},
   didDrawCell:c=>{if(c.section==='body'&&c.cell.raw?.pct!=null){const p=c.cell.raw.pct,x=c.cell.x+2,w=c.cell.width-13,yy=c.cell.y+c.cell.height/2-1.3;doc.setFillColor(...TINT);doc.rect(x,yy,w,2.6,'F');doc.setFillColor(...(p===100?[16,128,72]:AC));doc.rect(x,yy,w*p/100,2.6,'F');doc.setFontSize(7.4);doc.setTextColor(...INK);doc.text(p+'%',x+w+1.5,yy+2.1)}}});
  addFooters(doc,{estado:'aprobado'},'resumen','Resumen de OM '+fdate(today()));offerFile(`RESUMEN_OM_${fdate(today())}.pdf`,doc.output('blob'),'Resumen listo')}
+
+/* ===== Corte mensual, archivo de OM y base de datos histórica ===== */
+{const st=document.createElement('style');st.textContent='button:disabled{opacity:.45;cursor:default}';document.head.append(st)}
+const CF={mes:null,sel:new Set(),per:''};
+const DOC_T={reportes:'Reporte de ejecución',avances:'Avance diario',alin:'Alineamiento',pedidos:'Pedido de materiales',tarjetas:'Tarjeta de control',sobre:'Sobretiempo'};
+const DOC_C={reportes:'Rep.',avances:'Av.',alin:'Alin.',pedidos:'Ped.',tarjetas:'Tarj.',sobre:'Sobret.'};
+const REV=['avances','reportes','alin','pedidos'];
+const MES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const mesT=m=>m==='todos'?'Todos los meses':`${MES[+m.slice(5,7)-1]||''} ${m.slice(0,4)}`;
+const perT=p=>/S/.test(p)?`${p.at(-1)==='1'?'Enero a junio':'Julio a diciembre'} ${p.slice(0,4)}`:'Año '+p;
+const enPer=(f,p)=>String(f||'').slice(0,4)===p.slice(0,4)&&(!/S/.test(p)||(+f.slice(5,7)<=6?'1':'2')===p.at(-1));
+const docsOM=om=>om?Object.keys(DOC_T).flatMap(c=>live(c).filter(d=>d.om===om).sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')).map(d=>({c,d}))):[];
+/* Datos que quedan de una OM en la tabla. Si está archivada, son los guardados al archivar. */
+function filaOM(o){if(o.arch)return{o,...o.arch};const av=avOf(o.om),r=repOf(o.om),x=eq(o.tag);let i=av.length;while(i&&+av[i-1].pct>=100)i--;
+ const fin=String(av[i]?.fecha||r?.ff||o.ultAv||o.fecha||today()).slice(0,10),ini=[o.fecha,av[0]?.fecha].filter(Boolean).sort()[0]||fin,docs={};for(const{c}of docsOM(o.om))docs[c]=(docs[c]||0)+1;
+ const pers=av.length?av.flatMap(a=>a.personal||[]):(r?.personal||[]),hh=Math.round(pers.reduce((t,p)=>t+(num(p.horas)||0),0)*100)/100;
+ const tec=[...new Set([...(o.tecnicos||[]).map(t=>P(t)?.nombre||t),...pers.map(p=>p.nombre)].filter(Boolean))],re=repEstado(o);
+ return{o,fin,ini,dias:Math.max(1,Math.round((new Date(fin+'T12:00')-new Date(ini+'T12:00'))/864e5)+1),hh,tec:tec.join(', '),sup:P(o.sup)?.nombre||'',apr:r?.estado==='aprobado'?(r.supN||supName(r)):'',rep:re.t,repOk:re.k==='ok',docs,idEq:x?.idEq||'',eqn:x?.denom||'',plan:x?.planta||''}}
+const terminadas=()=>misOM().filter(o=>o.arch||pct(o)===100).map(filaOM).sort((a,b)=>b.fin.localeCompare(a.fin)||String(a.o.om).localeCompare(String(b.o.om)));
+const docsTxt=d=>Object.keys(DOC_C).filter(c=>d?.[c]).map(c=>`${DOC_C[c]} ${d[c]}`).join(' · ')||'—';
+/* Situación para archivar */
+function sitArch(f){const o=f.o,D=docsOM(o.om);if(!o.om)return{k:'no',t:'Sin N° de OM'};if(live('ordenes').some(q=>q!==o&&q.om===o.om))return{k:'no',t:'N° de OM repetido'};
+ if(o.arch)return D.length?{k:'mas',t:`Archivada · ${D.length} documento(s) nuevo(s)`}:{k:'si',t:'Archivada'};
+ const p=D.filter(({c,d})=>REV.includes(c)&&d.estado!=='aprobado').length;
+ return p?{k:'ojo',t:`${p} documento(s) sin V°B°`}:f.repOk?{k:'ok',t:'Lista para archivar'}:{k:'ojo',t:'Sin reporte de ejecución'}}
+const tabsRes=()=>`<div class="row" style="margin-bottom:12px"><button class="s${RF.vista==='corte'?'':' p'}" data-rv="ordenes">Órdenes</button><button class="s${RF.vista==='corte'?' p':''}" data-rv="corte">Corte mensual</button></div>`;
+const hookTabs=()=>$$('[data-rv]').forEach(b=>b.onclick=()=>{RF.vista=b.dataset.rv;vResumen()});
+function vCorte(){const T=terminadas(),ms=[...new Set([today().slice(0,7),...T.map(f=>f.fin.slice(0,7))])].sort().reverse();if(!CF.mes||(CF.mes!=='todos'&&!ms.includes(CF.mes)))CF.mes=ms[0];
+ const L=T.filter(f=>CF.mes==='todos'||f.fin.startsWith(CF.mes)),sup=isSup(me()),st=new Map(L.map(f=>[f.o.id,sitArch(f)])),puede=f=>sup&&['ok','ojo','mas'].includes(st.get(f.o.id).k);
+ for(const id of[...CF.sel])if(!L.some(f=>f.o.id===id&&puede(f)))CF.sel.delete(id);
+ const listas=L.filter(f=>st.get(f.o.id).k==='ok'),pf=T.filter(f=>f.o.arch?.pf?.length),A=T.filter(f=>f.o.arch);
+ const pers=[...new Set(A.flatMap(f=>[f.fin.slice(0,4),f.fin.slice(0,4)+(+f.fin.slice(5,7)<=6?'-S1':'-S2')]))].sort().reverse();if(!pers.includes(CF.per))CF.per=pers.find(p=>/S/.test(p))||'';
+ app().innerHTML=`<h2>Resumen de órdenes</h2>${tabsRes()}${rescateCard()}
+ <div class="card"><label>Mes en que la OM llegó al 100 %<select id="cM">${['todos',...ms].map(m=>`<option value="${m}"${m===CF.mes?' selected':''}>${mesT(m)}</option>`).join('')}</select></label>
+ <div class="stats">${[['terminadas al 100 %',L.length],['con reporte aprobado',L.filter(f=>f.repOk).length],['horas-hombre',Math.round(L.reduce((t,f)=>t+(+f.hh||0),0)*10)/10],['archivadas',L.filter(f=>f.o.arch).length]].map(([l,v])=>`<div><div class="big" style="font-size:32px">${v}</div><div class="mut">${l}</div></div>`).join('')}</div>
+ <div class="row" style="margin-top:12px"><button id="cP">PDF del corte</button><button id="cX">Excel del corte</button></div></div>
+ <div class="card">${L.length?`<div class="scroll"><table id="cT"><tr>${sup?'<th></th>':''}<th>OM</th><th>Tag</th><th style="text-align:left">Descripción</th><th>Inicio</th><th>100 %</th><th>HH</th><th>Documentos</th><th>Situación</th></tr>${L.map(f=>{const s=st.get(f.o.id);return`<tr>${sup?`<td>${puede(f)?`<input type="checkbox" data-sel="${esc(f.o.id)}" aria-label="Elegir OM ${esc(f.o.om)}" style="width:22px;height:22px;min-width:0"${CF.sel.has(f.o.id)?' checked':''}>`:''}</td>`:''}<td><b>${esc(f.o.om)}</b></td><td>${esc(f.o.tag)}</td><td style="text-align:left">${esc(f.o.desc||f.eqn||'')}</td><td>${esc(fdate(f.ini))}</td><td>${esc(fdate(f.fin))}</td><td>${esc(f.hh)}</td><td>${esc(docsTxt(f.docs))}</td><td class="${s.k==='ok'||s.k==='si'?'ok':s.k==='ojo'?'bad':''}">${esc(s.t)}</td></tr>`}).join('')}</table></div>`:'<p class="mut">Ninguna OM llegó al 100 % en este mes.</p>'}
+ ${sup&&L.length?`<p class="mut">Archivar descarga un PDF por OM con todos sus documentos y fotos. Después de confirmar que lo guardó, los borra de la app y de la nube; en esta tabla queda la fila.</p><div class="row"><button id="cL"${listas.length?'':' disabled'}>Marcar las listas (${listas.length})</button><button class="p" id="cA"></button></div>`:''}</div>
+ ${sup&&pf.length?`<div class="card row"><span style="flex:1"><b>Faltan borrar ${pf.reduce((t,f)=>t+f.o.arch.pf.length,0)} fotos de la nube</b> de OM ya archivadas.</span><button class="p" id="cF">Reintentar</button></div>`:''}
+ ${sup?`<div class="card"><h3 style="margin-top:0">Base de datos de OM archivadas</h3><p class="mut">Cada 6 meses o cada año, descargue la tabla en Excel y luego quite esas filas de la app y de la nube.</p>${pers.length?`<div class="row"><select id="cY" style="flex:1;max-width:280px" aria-label="Período">${pers.map(p=>`<option value="${p}"${p===CF.per?' selected':''}>${perT(p)} (${A.filter(f=>enPer(f.fin,p)).length} OM)</option>`).join('')}</select><button class="p" id="cB">Descargar Excel y retirar</button></div>`:'<p class="mut">Todavía no hay OM archivadas.</p>'}</div>`:''}`;
+ app().onclick=null;hookTabs();const bt=()=>{const b=$('#cA');if(b){b.textContent=`Archivar elegidas (${CF.sel.size})`;b.disabled=!CF.sel.size}};bt();
+ $('#cM').onchange=e=>{CF.mes=e.target.value;CF.sel.clear();vCorte()};$('#cP').onclick=()=>cortePdf(L);$('#cX').onclick=()=>corteXlsx(L,`CORTE_OM_${CF.mes}`,'Corte');
+ $$('[data-sel]').forEach(c=>c.onchange=()=>{CF.sel[c.checked?'add':'delete'](c.dataset.sel);bt()});
+ const on=(i,f)=>{const b=$(i);if(b)b.onclick=f};
+ on('#cL',()=>{listas.forEach(f=>CF.sel.add(f.o.id));vCorte()});on('#cA',()=>archivar(L.filter(f=>CF.sel.has(f.o.id)).map(f=>f.o.id)));
+ on('#cF',async()=>{$('#cF').disabled=true;const r=await liberaFotos(pf.map(f=>f.o));toast(r.quedan?`Quedan ${r.quedan} fotos por borrar`:`${r.n} fotos borradas de la nube`);vCorte()});
+ const y=$('#cY');if(y)y.onchange=()=>{CF.per=y.value};on('#cB',()=>retirar(CF.per));hookRescate()}
+
+function cortePdf(L){if(!window.jspdf)return toast('No se cargó el generador de PDF');const doc=newDoc_('l'),t=CF.mes==='todos'?'TODAS':mesT(CF.mes).toUpperCase();
+ const y=pdfHead(doc,'CORTE MENSUAL · OM TERMINADAS AL 100 %',[['Período',t],['Emitido',fdate(today())],['OM / HH',`${L.length} / ${Math.round(L.reduce((s,f)=>s+(+f.hh||0),0)*10)/10}`]]);
+ doc.autoTable({...tsH(),startY:y,head:[['N°','OM','Tag','Descripción','Técnicos','Inicio','100 %','Días','HH','Documentos','Reporte','Archivo']],body:L.map((f,i)=>[i+1,f.o.om,f.o.tag,f.o.desc||f.eqn||'',f.tec,fdate(f.ini),fdate(f.fin),f.dias,f.hh,docsTxt(f.docs),{content:f.rep,styles:{fontStyle:'bold',textColor:f.repOk?[16,128,72]:[200,40,40]}},f.o.arch?'Archivada '+fdate(f.o.arch.f):'—']),
+  alternateRowStyles:{fillColor:[248,250,252]},columnStyles:{0:{cellWidth:8,halign:'center'},1:{cellWidth:20,halign:'center'},2:{cellWidth:26},4:{cellWidth:46},5:{cellWidth:17,halign:'center'},6:{cellWidth:17,halign:'center'},7:{cellWidth:9,halign:'center'},8:{cellWidth:11,halign:'center'},9:{cellWidth:32},10:{cellWidth:22},11:{cellWidth:20}}});
+ addFooters(doc,{estado:'aprobado'},'resumen','Corte de OM · '+mesT(CF.mes));offerFile(`CORTE_OM_${CF.mes}.pdf`,doc.output('blob'),'Corte listo')}
+const COLX=[['OM',12,f=>f.o.om],['ID equipo',11,f=>f.idEq],['Tag',18,f=>f.o.tag],['Equipo',30,f=>f.eqn],['Planta',10,f=>f.plan],['Descripción',42,f=>f.o.desc],['Prioridad',12,f=>f.o.prioridad],['Inicio',11,f=>f.ini],['Fecha 100 %',11,f=>f.fin],['Días',6,f=>f.dias],['Horas-hombre',12,f=>f.hh],['Técnicos',45,f=>f.tec],['Supervisor',28,f=>f.sup],['Reporte',20,f=>f.rep],['Aprobado por',28,f=>f.apr],...Object.entries(DOC_T).map(([c,t])=>[t,12,f=>f.docs?.[c]||0]),['Archivada el',12,f=>f.o.arch?.f||''],['Archivada por',28,f=>f.o.arch?.por||'']];
+const tablaX=L=>xlsxBlob([['OM',[COLX.map(c=>c[0]),...L.map(f=>COLX.map(c=>c[2](f)??''))],COLX.map(c=>c[1])]]);
+async function corteXlsx(L,n,t){try{offerFile(n+'.xlsx',await tablaX(L),t+' en Excel listo')}catch(e){console.warn(e);toast('No se pudo generar el Excel (requiere internet la primera vez)')}}
+
+/* Expediente: un solo PDF con carátula, índice y todos los documentos de la OM */
+let UNO=null;
+function expediente(o){const D=docsOM(o.om),f=filaOM(o),doc=new jspdf.jsPDF({unit:'mm',format:'a4',compress:true}),pos=[];doc.base=0;
+ let y=pdfHead(doc,'EXPEDIENTE DE ORDEN DE MANTENIMIENTO',[['OM',o.om],['Fecha 100 %',fdate(f.fin)],['Archivado',fdate(today())]]);
+ y=kv(doc,y,[[L('Tag'),V(tagId(o.tag)),L('Prioridad'),V(o.prioridad)],[L('Equipo'),{...V(f.eqn),colSpan:3}],[L('Descripción'),{...V(o.desc),colSpan:3}],[L('Inicio'),V(fdate(f.ini)),L('Horas-hombre'),V(f.hh)],[L('Técnicos'),{...V(f.tec),colSpan:3}],[L('Supervisor'),V(f.sup),L('Aprobado por'),V(f.apr)]],{0:{cellWidth:26},2:{cellWidth:26}});
+ doc.autoTable({...tsH(),startY:y+4,head:[['N°','Documento','Fecha','Estado','Página']],body:D.map(({c,d},i)=>[i+1,DOC_T[c],fdate(d.fecha||d.ff||d.fi)||String(d.creado||'').split(',')[0],REV.includes(c)?d.estado:'—','']),columnStyles:{0:{cellWidth:10,halign:'center'},2:{cellWidth:28,halign:'center'},3:{cellWidth:28,halign:'center'},4:{cellWidth:20}},
+  didDrawCell:c=>{if(c.section==='body'&&c.column.index===4)pos[c.row.index]=[doc.internal.getCurrentPageInfo().pageNumber,c.cell.x+c.cell.width/2,c.cell.y+c.cell.height/2]}});
+ addFooters(doc,{estado:'aprobado'},'x','Expediente OM '+o.om);UNO=doc;const pg=[];
+ try{for(const{c,d}of D){doc.base=doc.getNumberOfPages();pg.push(doc.base+1);PDF[c](d);addFooters(doc,d,c);doc.outline.add(null,DOC_T[c]+(c==='avances'?' '+fdate(d.fecha):''),{pageNumber:pg.at(-1)})}}finally{UNO=null}
+ pg.forEach((n,i)=>{const p=pos[i];if(!p)return;doc.setPage(p[0]);doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(...INK);doc.text(String(n),p[1],p[2],{align:'center',baseline:'middle'})});
+ return doc}
+/* ZIP sin compresión (los PDF ya vienen comprimidos) */
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return b=>{let c=~0;for(let i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return ~c>>>0}})();
+function zip(F){const out=[],cen=[];let off=0;const h=(n,f)=>{const v=new DataView(new ArrayBuffer(n));f(v);return new Uint8Array(v.buffer)},n=new Date(),dt=((n.getFullYear()-1980)<<9)|((n.getMonth()+1)<<5)|n.getDate(),tm=(n.getHours()<<11)|(n.getMinutes()<<5);
+ for(const{n:name,b}of F){const nm=new TextEncoder().encode(name),crc=CRC(b),com=(v,o)=>{v.setUint16(o,20,true);v.setUint16(o+2,0x800,true);v.setUint16(o+6,tm,true);v.setUint16(o+8,dt,true);v.setUint32(o+10,crc,true);v.setUint32(o+14,b.length,true);v.setUint32(o+18,b.length,true);v.setUint16(o+22,nm.length,true)};
+  out.push(h(30,v=>{v.setUint32(0,0x04034b50,true);com(v,4)}),nm,b);const o=off;cen.push(h(46,v=>{v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);com(v,6);v.setUint32(42,o,true)}),nm);off+=30+nm.length+b.length}
+ const cl=cen.reduce((t,x)=>t+x.length,0);return new Blob([...out,...cen,h(22,v=>{v.setUint32(0,0x06054b50,true);v.setUint16(8,F.length,true);v.setUint16(10,F.length,true);v.setUint32(12,cl,true);v.setUint32(16,off,true)})],{type:'application/zip'})}
+
+/* Ventana de dos pasos: descargar, confirmar que se guardó y recién entonces borrar */
+function dosPasos({titulo,cuerpo,name,blob,boton,ok}){const f=new File([blob],name,{type:blob.type}),can=!DL&&navigator.canShare?.({files:[f]}),mb=blob.size/1048576;
+ const m=modal(`<h3 style="margin-top:0">${esc(titulo)}</h3>${cuerpo}<p><b>1. Guarde el archivo</b><br><span class="mut">${esc(name)} · ${mb<.1?'menos de 0,1':mb.toFixed(1).replace('.',',')} MB</span></p><div class="row"><button class="p" data-a="dl">Descargar</button>${can?'<button data-a="sh">Compartir (Drive, correo…)</button>':''}</div>
+ <p><b>2. Confirme y borre de la nube</b></p><label class="row" style="color:var(--ink);font-size:15px;flex-wrap:nowrap"><input type="checkbox" style="width:22px;height:22px;flex:none" disabled> Abrí el archivo, está completo y lo guardé en mi PC o en Drive</label><p class="mut">Después de borrar no se puede recuperar desde la app.</p><div class="row"><button data-a="x">Cancelar</button><span style="flex:1"></span><button class="d" data-a="go" disabled>${esc(boton)}</button></div>`);
+ const ck=$('input',m),g=$('[data-a=go]',m);ck.onchange=()=>g.disabled=!ck.checked;
+ m.onclick=async e=>{const a=e.target.dataset.a;if(a==='dl'&&await saveFile(name,blob)!==false)ck.disabled=false;if(a==='sh')try{await navigator.share({files:[f],title:name});ck.disabled=false}catch(_){}
+  if(a==='x')m.remove();if(a==='go'&&ck.checked){$$('button,input',m).forEach(b=>b.disabled=true);g.textContent='Un momento…';try{await ok()}catch(er){console.warn(er);toast('No se pudo completar: '+(er.message||er))}m.remove();if(!EDIT)route()}}}
+const aviso=(t,h)=>{const m=modal(`<h3 style="margin-top:0">${esc(t)}</h3>${h}<div class="row"><button class="p" data-a="x">Entendido</button></div>`);m.onclick=e=>{if(e.target.dataset.a)m.remove()}};
+async function archivar(ids){if(!isSup(me()))return toast('Solo un supervisor o administrador puede archivar');if(!window.jspdf)return toast('No se cargó el generador de PDF');if(ids.length>15)return toast('Archive como máximo 15 OM a la vez');
+ const nube=!!PROFILE,w=modal('<p id="aP">Preparando los documentos…</p>'),pas=t=>{$('#aP',w).textContent=t};let L=[],files=[];
+ try{if(nube){if(!Cloud.on()||!navigator.onLine)throw new Error('Necesita internet para archivar');
+   if(!await Cloud.archListo()){w.remove();return aviso('Falta activar el archivado','<p>El administrador debe ejecutar una sola vez el archivo <b>supabase_archivar.sql</b> en Supabase › SQL Editor. No cambia los datos que ya tiene.</p>')}
+   pas('Sincronizando…');await Cloud.sync()}
+  for(const[i,id]of ids.entries()){let o=S.ordenes.find(x=>x.id===id&&!x._del);if(!o)throw new Error('Una de las OM ya no existe');pas(`OM ${o.om} (${i+1} de ${ids.length}): bajando documentos y fotos…`);
+   if(nube){await Cloud.traeOM(o.om);o=S.ordenes.find(x=>x.id===id);if(isDirty('ordenes',o)||DOCS.some(c=>S[c].some(d=>d.om===o.om&&isDirty(c,d))))throw new Error(`La OM ${o.om} tiene cambios sin subir. Sincronice y vuelva a intentar`);
+    const f=await Cloud.fotosDe(docsOM(o.om).map(x=>x.d));if(f)throw new Error(`OM ${o.om}: no se pudieron bajar ${f} foto(s). Revise su conexión y vuelva a intentar`)}
+   const D=docsOM(o.om);pas(`OM ${o.om}: generando el PDF…`);await new Promise(r=>setTimeout(r,30));
+   const pdf=new Uint8Array(expediente(o).output('arraybuffer'));files.push({n:`OM_${o.om}_${o.tag}${o.arch?"_ADICIONAL_"+today():""}.pdf`.replace(/[^\w.-]+/g,'_'),b:pdf});
+   const{o:_,pf,...n}=filaOM(o);if(o.arch){n.docs={...n.docs};for(const{c}of D)n.docs[c]=(n.docs[c]||0)+1}
+   L.push({id,om:o.om,docs:D.map(({d})=>({id:d.id,ts:d._ts||null})),locales:D.map(x=>x.d.id),arch:{...n,f:today(),por:me().nombre},s:sitArch(filaOM(o))})}
+ }catch(e){console.warn(e);w.remove();return aviso('No se pudo preparar el archivo',`<p>${esc(e.message||e)}</p><p class="mut">No se borró nada.</p>`)}
+ w.remove();const uno=files.length===1,ojo=L.filter(x=>x.s.k==='ojo'),blob=uno?new Blob([files[0].b],{type:'application/pdf'}):zip(files);
+ dosPasos({titulo:uno?`Archivar OM ${L[0].om}`:`Archivar ${L.length} OM`,name:uno?files[0].n:`OM_ARCHIVADAS_${today()}_${new Date().toTimeString().slice(0,8).replace(/:/g,"")}.zip`,blob,boton:'Archivar y borrar de la nube',
+  cuerpo:`<p>${L.map(x=>`OM ${esc(x.om)}: ${x.docs.length} documento(s)`).join('<br>')}</p>${uno?'':'<p class="mut">El archivo .zip trae un PDF por cada OM.</p>'}${ojo.length?`<p class="bad"><b>Revise antes de seguir:</b><br>${ojo.map(x=>`OM ${esc(x.om)}: ${esc(x.s.t)}`).join('<br>')}</p>`:''}`,
+  ok:async()=>{const mal=[],bien=[];
+   for(const x of L){if(!nube){const o=S.ordenes.find(q=>q.id===x.id),ya=docsOM(x.om);if(ya.length!==x.locales.length){mal.push(`OM ${x.om}: cambió`);continue}for(const c of DOCS)S[c]=S[c].filter(d=>d.om!==x.om);o.arch=x.arch;o.estado='Cerrada';touch(o);bien.push(x);continue}
+    let error;try{({error}=await SB.rpc('archivar_om',{p_orden:x.id,p_docs:x.docs,p_arch:x.arch}))}catch(e){error=e}
+    if(!error)bien.push(x);else mal.push(`OM ${x.om}: ${/CAMBIO/.test(error.message)?'alguien cambió sus documentos después de generar el PDF. Vuelva a archivarla':/REPETIDA/.test(error.message)?'el número de OM está repetido':error.message}`)}
+   let r={n:0,quedan:0};if(nube){await Cloud.sync();r=await liberaFotos(bien.map(x=>S.ordenes.find(o=>o.id===x.id)))}else{COLS.forEach(c=>save(c))}
+   CF.sel.clear();if(mal.length||r.quedan)aviso(`${bien.length} de ${L.length} OM archivadas`,`${mal.length?`<p>No se archivaron, y no se borró nada de ellas:<br>${mal.map(esc).join('<br>')}</p>`:''}${r.quedan?`<p>Quedan ${r.quedan} fotos por borrar de la nube. Use <b>Reintentar</b> en Corte mensual.</p>`:''}`);else toast(`${bien.length} OM archivada(s)${r.n?` · ${r.n} fotos borradas de la nube`:''}`)}})}
+async function liberaFotos(os){let n=0,quedan=0;if(!Cloud.on())return{n,quedan};for(const o of os.filter(o=>o?.arch?.pf?.length)){const t=o.arch.pf.length,q=await Cloud.borraFotos(o.arch.pf);n+=t-q.length;quedan+=q.length;if(q.length!==t){o.arch={...o.arch,pf:q};touch(o)}}if(n){await save('ordenes');await Cloud.sync()}return{n,quedan}}
+
+/* Cada 6 o 12 meses: la tabla de archivadas sale en Excel y sus filas se quitan de la nube */
+async function retirar(per){const A=terminadas().filter(f=>f.o.arch&&enPer(f.fin,per)),L=A.filter(f=>!f.o.arch.pf?.length&&sitArch(f).k==='si'),no=A.length-L.length;if(!L.length)return aviso('Todavía no se puede retirar','<p>Primero termine de borrar las fotos pendientes o archive los documentos nuevos de esas OM.</p>');
+ let blob;try{blob=await tablaX(L)}catch(e){console.warn(e);return toast('No se pudo generar el Excel (requiere internet la primera vez)')}
+ dosPasos({titulo:`Base de datos · ${perT(per)}`,name:`BASE_OM_${per}.xlsx`,blob,boton:'Quitar filas de la nube',cuerpo:`<p>${L.length} OM archivadas en el Excel. Al quitarlas ya no saldrán en los cortes mensuales de la app.</p>${no?`<p class="bad">${no} OM no se incluyen porque tienen fotos o documentos pendientes.</p>`:''}`,
+  ok:async()=>{const ids=L.map(f=>f.o.id);if(PROFILE){if(!Cloud.on()||!navigator.onLine)throw new Error('necesita internet');let n=0;
+    for(const f of L){const{data,error}=await SB.from('ordenes').update({data:{id:f.o.id,om:f.o.om,arch:1,ret:1},eliminado:true}).eq('id',f.o.id).select('id');if(error)throw error;n+=data.length}await Cloud.sync();toast(`${n} filas retiradas de la nube`)}
+   else{S.ordenes=S.ordenes.filter(o=>!ids.includes(o.id));save('ordenes');toast(`${ids.length} filas retiradas`)}}})}
+
+/* Cambios que estaban solo en este equipo cuando otro archivó la OM: no se suben, pero tampoco se pierden */
+let RES=[];
+function rescata(col,r){const d=clon(r);delete d._d;RES=[{c:col,d,f:nowStamp()},...RES.filter(x=>x.d.id!==d.id)];DB.set('rescate',RES);toast(`La OM ${d.om||''} fue archivada. Sus cambios sin subir quedaron en Inicio`)}
+const rescateCard=()=>RES.length?`<div class="card" id="resc"><b>Cambios de OM ya archivadas que no llegaron a subir</b><p class="mut">Están solo en este equipo. Descargue el PDF y entréguelo a su supervisor.</p>${RES.map((x,i)=>`<div class="item"><div class="t"><b>OM ${esc(x.d.om||'')} · ${esc(DOC_T[x.c])}</b><div class="mut">${esc(fdate(x.d.fecha)||'')} · detectado ${esc(x.f)}</div></div><button class="s" data-rp="${i}">PDF</button><button class="s d" data-rx="${i}">Quitar</button></div>`).join('')}</div>`:'';
+function hookRescate(){$$('[data-rp]').forEach(b=>b.onclick=e=>{e.stopPropagation();const x=RES[+b.dataset.rp];docAction('pdf',x.c,x.d)});
+ $$('[data-rx]').forEach(b=>b.onclick=async e=>{e.stopPropagation();if(await pide('<p>¿Quitar este documento? Es la única copia de esos cambios.</p>','Quitar')==null)return;RES.splice(+b.dataset.rx,1);DB.set('rescate',RES);route()})}
 
 /* ===== Datos de prueba ===== */
 function demoData(){const tec=live('personal').filter(p=>p.rol==='TEC'),sup=(isSup(me())&&me().firma?me():null)||live('personal').filter(p=>isSup(p)&&p.firma)[0]||live('personal').filter(isSup)[0]||me(),eqs=live('activos').filter(a=>+a.nivel===6),mats=live('materiales');
@@ -558,13 +703,14 @@ function importMateriales(rows){if(rows.length&&/C[OÓ]D|DESCRIP/i.test(rows[0].
  rows.forEach(r=>{const desc=String(r[1]||'').trim();if(!desc)return;const cod=String(r[0]||'').trim();let m=byK[cod+'|'+norm(desc)];if(!m){m={id:uid()};S.materiales.push(m)}Object.assign(m,{codigo:cod,desc,um:String(r[2]||'UND'),cat:String(r[3]||'')});touch(m);n++});save('materiales');return n}
 
 /* --- Respaldo --- */
-function dBak(el){el.innerHTML=`<div class="card"><h3 style="margin-top:0">${PROFILE?'Sincronización':'Pasar datos entre teléfonos'}</h3>${PROFILE?`<p>Conectado como <b>${esc(PROFILE.nombre)}</b> (${esc(ROLES[PROFILE.rol])}). Los datos se sincronizan solos con internet. Última sincronización: <b>${esc(S.config.lastSync||'—')}</b>.</p><div class="row"><button class="p" id="sy">Sincronizar ahora</button><button id="lo">Cerrar sesión</button></div>`:`<p>En modo local los datos quedan en este teléfono. Para pasar un reporte usa <b>Enviar datos (.json)</b> y aquí <b>Importar</b>.</p>`}</div>${isGestor(me())?`<div class="card"><h3 style="margin-top:0">Datos de prueba</h3><p class="mut">Crea 8 OM de ejemplo con sus técnicos, equipos y materiales: avances diarios, reportes de ejecución, pedidos, tarjetas, alineamientos y sobretiempo en distintos estados. No toca sus datos; "Quitar prueba" borra solo lo creado aquí.</p><div class="row"><button class="p" id="demo">Generar OM de prueba</button><button id="demoX">Quitar prueba (${live('ordenes').filter(o=>o.demo).length} OM)</button></div></div>`:''}
+function dBak(el){el.innerHTML=`<div class="mut" style="margin-bottom:10px">Versión ${VER} de la app</div><div class="card"><h3 style="margin-top:0">${PROFILE?'Sincronización':'Pasar datos entre teléfonos'}</h3>${PROFILE?`<p>Conectado como <b>${esc(PROFILE.nombre)}</b> (${esc(ROLES[PROFILE.rol])}). Los datos se sincronizan solos con internet. Última sincronización: <b>${esc(S.config.lastSync||'—')}</b>.</p><div class="row"><button class="p" id="sy">Sincronizar ahora</button><button id="lo">Cerrar sesión</button></div>`:`<p>En modo local los datos quedan en este teléfono. Para pasar un reporte usa <b>Enviar datos (.json)</b> y aquí <b>Importar</b>.</p>`}</div>${isGestor(me())?`<div class="card"><h3 style="margin-top:0">Datos de prueba</h3><p class="mut">Crea 8 OM de ejemplo con sus técnicos, equipos y materiales: avances diarios, reportes de ejecución, pedidos, tarjetas, alineamientos y sobretiempo en distintos estados. No toca sus datos; "Quitar prueba" borra solo lo creado aquí.</p><div class="row"><button class="p" id="demo">Generar OM de prueba</button><button id="demoX">Quitar prueba (${live('ordenes').filter(o=>o.demo).length} OM)</button></div></div>`:''}
+ <div class="card"><h3 style="margin-top:0">Archivo de OM antiguas</h3><p class="mut">Corte mensual de OM al 100 %, descarga de sus documentos en PDF y base de datos en Excel.</p><button id="irC">Abrir corte mensual</button></div>
  <div class="card"><h3 style="margin-top:0">Respaldo</h3><div class="row"><button id="ex">Exportar todo (.json)</button><button id="im">Importar .json</button></div><input type="file" id="imf" accept=".json,application/json" hidden></div>
  ${PROFILE?'':'<div class="card"><h3 style="margin-top:0">Borrar datos</h3><p class="mut">Elimina todo lo guardado en este teléfono.</p><button class="d" id="wipe">Borrar todo</button></div>'}`;
  const pack=keys=>new Blob([JSON.stringify({app:'mantto',v:2,data:Object.fromEntries(keys.map(k=>[k,S[k]]))})],{type:'application/json'});
- $('#ex').onclick=()=>offerFile(`respaldo_mantto_${today()}.json`,pack(COLS),'Respaldo listo');
+ $('#irC').onclick=()=>{RF.vista='corte';location.hash='resumen'};$('#ex').onclick=()=>offerFile(`respaldo_mantto_${today()}.json`,pack(COLS),'Respaldo listo');
  $('#im').onclick=()=>$('#imf').click();$('#imf').onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());if(j.app!=='mantto')throw 0;importData(j.data)}catch(_){toast('Archivo no válido')}};
- const dm=$('#demo');if(dm)dm.onclick=()=>{const r=demoData();if(r){RF.est='activas';RF.av='todos';RF.sinRep=false;location.hash='resumen'}};const dx=$('#demoX');if(dx)dx.onclick=()=>{const m=modal(`<p>¿Quitar las OM de prueba y sus documentos? Sus datos reales no se tocan.</p><div class="row"><button data-a="n">Cancelar</button><button class="p" data-a="y">Quitar prueba</button></div>`);m.onclick=e=>{if(e.target.dataset.a==='y'){demoClear();dBak(el)}if(e.target.dataset.a)m.remove()}};const sy=$('#sy');if(sy)sy.onclick=async()=>{await Cloud.sync(true);dBak(el)};const lo=$('#lo');if(lo)lo.onclick=()=>Cloud.logout();
+ const dm=$('#demo');if(dm)dm.onclick=()=>{const r=demoData();if(r){RF.vista='ordenes';RF.est='activas';RF.av='todos';RF.sinRep=false;location.hash='resumen'}};const dx=$('#demoX');if(dx)dx.onclick=()=>{const m=modal(`<p>¿Quitar las OM de prueba y sus documentos? Sus datos reales no se tocan.</p><div class="row"><button data-a="n">Cancelar</button><button class="p" data-a="y">Quitar prueba</button></div>`);m.onclick=e=>{if(e.target.dataset.a==='y'){demoClear();dBak(el)}if(e.target.dataset.a)m.remove()}};const sy=$('#sy');if(sy)sy.onclick=async()=>{await Cloud.sync(true);dBak(el)};const lo=$('#lo');if(lo)lo.onclick=()=>Cloud.logout();
  const w=$('#wipe');if(w)w.onclick=()=>{const m=modal(`<p>¿Borrar todos los datos de este teléfono?</p><div class="row"><button data-a="n">Cancelar</button><button class="p" data-a="y">Borrar todo</button></div>`);m.onclick=e=>{if(e.target.dataset.a==='y'){COLS.forEach(k=>{S[k]=DEF[k]();save(k)});buildEqIndex();fillWho();route()}if(e.target.dataset.a)m.remove()}}}
 function importData(data){let n=0;
  if(data.config){const keep=['logo','empresa','ruc',...TEXTOS.map(t=>t[0])];keep.forEach(k=>{if(data.config[k])S.config[k]=data.config[k]});S.config._d=1;n++}
@@ -596,21 +742,22 @@ function pdfHead(doc,title,meta=[],estado){pdfTheme();const W=PW(doc),M=12,H=24,
  doc.setTextColor(...INK);doc.setFont('helvetica','bold');doc.setFontSize(title.length>40?10.5:12);doc.text(doc.splitTextToSize(title,rx-M-lw-6),cx,y+12.5,{align:'center'});
  doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(...MUTE);doc.text(S.config.jefatura||'',cx,y+H-3,{align:'center'});
  const rows=[...meta];if(estado)rows.push(['Estado',estado.toUpperCase()]);const rh=H/Math.max(rows.length,1);
- rows.forEach(([k,v],i)=>{const yy=y+i*rh;if(i)doc.line(rx,yy,W-M,yy);doc.setFillColor(...TINT);doc.rect(rx,yy,20,rh,'F');doc.setFontSize(6.3);doc.setTextColor(...MUTE);doc.setFont('helvetica','bold');doc.text(String(k).toUpperCase(),rx+1.5,yy+rh/2,{baseline:'middle'});
-  doc.setFontSize(8);doc.setTextColor(...(k==='Estado'?(EST_C[estado]||INK):INK));doc.text(String(v??''),rx+21.5,yy+rh/2,{baseline:'middle'})});
+ rows.forEach(([k,v],i)=>{const yy=y+i*rh;if(i)doc.line(rx,yy,W-M,yy);doc.setFillColor(...TINT);doc.rect(rx,yy,20,rh,'F');doc.setFontSize(6.3);doc.setTextColor(...MUTE);doc.setFont('helvetica','bold');{const t=doc.splitTextToSize(String(k).toUpperCase(),17.5);if(t.length>1){doc.setFontSize(5.8);doc.text(t,rx+1.5,yy+rh/2-(t.length-1)*1.1+.7,{lineHeightFactor:1.08})}else doc.text(t[0],rx+1.5,yy+rh/2,{baseline:'middle'})}
+  doc.setFontSize(8);doc.setTextColor(...(k==='Estado'?(EST_C[estado]||INK):INK));{const w=doc.getTextWidth(String(v??''));if(w>29)doc.setFontSize(Math.max(4.5,8*29/w))}doc.text(String(v??''),rx+21.5,yy+rh/2,{baseline:'middle'})});
  doc.setDrawColor(...RULE);doc.rect(rx,y,rw,H);doc.setFillColor(...AC);doc.rect(M,y+H+.6,W-2*M,1.1,'F');doc.setTextColor(...INK);doc.setDrawColor(0);return y+H+5}
-function wm(doc,d,col){if(d.estado==='aprobado'||['tarjetas','sobre','pedidos'].includes(col))return;const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);doc.saveGraphicsState();doc.setGState(new doc.GState({opacity:.07}));doc.setFontSize(80);doc.setFont('helvetica','bold');doc.setTextColor(...AC);doc.text('BORRADOR',PW(doc)/2,PH(doc)/2,{align:'center',angle:35});doc.restoreGraphicsState()}}
-function addFooters(doc,d,col,label){wm(doc,d,col);const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);const W=PW(doc),H=PH(doc);doc.setDrawColor(...RULE);doc.setLineWidth(.2);doc.line(12,H-10,W-12,H-10);doc.setFontSize(6.8);doc.setTextColor(...MUTE);doc.setFont('helvetica','normal');
- doc.text(`${S.config.empresa||''}${S.config.ruc?' · RUC '+S.config.ruc:''}`,12,H-6.5);doc.text(`${label||[d.om&&'OM '+d.om,d.tag].filter(Boolean).join(' · ')} · Documento generado digitalmente`,W/2,H-6.5,{align:'center'});doc.text(`Página ${i} de ${n}`,W-12,H-6.5,{align:'right'})}doc.setTextColor(...INK)}
+function wm(doc,d,col){if(d.estado==='aprobado'||['tarjetas','sobre','pedidos'].includes(col))return;const n=doc.hojasPropias||doc.getNumberOfPages();for(let i=(doc.base||0)+1;i<=n;i++){doc.setPage(i);doc.saveGraphicsState();doc.setGState(new doc.GState({opacity:.07}));doc.setFontSize(80);doc.setFont('helvetica','bold');doc.setTextColor(...AC);doc.text('BORRADOR',PW(doc)/2,PH(doc)/2,{align:'center',angle:35});doc.restoreGraphicsState()}}
+function addFooters(doc,d,col,label){wm(doc,d,col);const n=doc.getNumberOfPages(),b=doc.base||0;for(let i=b+1;i<=(doc.hojasPropias||n);i++){doc.setPage(i);const W=PW(doc),H=PH(doc);doc.setDrawColor(...RULE);doc.setLineWidth(.2);doc.line(12,H-10,W-12,H-10);doc.setFontSize(6.8);doc.setTextColor(...MUTE);doc.setFont('helvetica','normal');
+ doc.text(`${S.config.empresa||''}${S.config.ruc?' · RUC '+S.config.ruc:''}`,12,H-6.5);doc.text(`${label||[d.om&&'OM '+d.om,d.tag].filter(Boolean).join(' · ')} · Documento generado digitalmente`,W/2,H-6.5,{align:'center'});doc.text(`Página ${i-b} de ${n-b}`,W-12,H-6.5,{align:'right'})}doc.setTextColor(...INK)}
 function kv(doc,y,rows,cs){doc.autoTable({...TS,startY:y,body:rows,columnStyles:cs||{}});return lastY(doc)}
 function hdrTable(doc,y,d){return kv(doc,y,[[L('Centro'),V(S.config.centro),L('Orden (OM)'),V(d.om),L('Fecha inicio'),V(fdate(d.fi)),L('Fecha fin'),V(fdate(d.ff))],
  [L('Descripción'),{...V(d.desc),colSpan:7}],[L('Tag'),{...V(tagId(d.tag)),colSpan:3},L('Prioridad'),{...V(d.prioridad),colSpan:3}],[L('Unidad'),{...V(d.unidad),colSpan:3},L('Tipo equipo'),{...V(d.tipoEq),colSpan:3}],[L('Supervisor'),{...V(P(d.sup)?.nombre||''),colSpan:3},L('Rec. ingeniería'),{...V(d.recIng),colSpan:3}]],{0:{cellWidth:22},2:{cellWidth:22},4:{cellWidth:22},6:{cellWidth:18}})}
 function secHead(doc,y,title){doc.autoTable({...tsH(),startY:y,head:[[{content:title,styles:{halign:'left'}}]],body:[]});return lastY(doc)}
-function persPdf(doc,d,y){doc.autoTable({...tsH(),startY:y+3,head:[[{content:'PERSONAL TÉCNICO',colSpan:5,styles:{halign:'left'}}],['Fecha','Ficha','Apellidos y nombres','Horas','Firma']],body:(d.personal.length?d.personal:[{}]).map(p=>[fdate(p.fecha),p.ficha||'',p.nombre||'',p.horas||'',{content:'',img:p.firma}]),
- headStyles:{...tsH().headStyles},bodyStyles:{minCellHeight:9},columnStyles:{0:{cellWidth:22,halign:'center'},1:{cellWidth:18,halign:'center'},3:{cellWidth:14,halign:'center'},4:{cellWidth:36}},didParseCell:c=>{if(c.section==='head'&&c.row.index===1){c.cell.styles.fillColor=TINT;c.cell.styles.textColor=MUTE}},didDrawCell:c=>{if(c.section==='body'&&c.cell.raw?.img)fitImg(doc,c.cell.raw.img,c.cell.x+1,c.cell.y+.6,c.cell.width-2,c.cell.height-1.2)}});return lastY(doc)}
+function persPdf(doc,d,y,rg){const L=rg?juntaPers(d.personal):d.personal;doc.autoTable({...tsH(),startY:y+3,head:[[{content:'PERSONAL TÉCNICO',colSpan:5,styles:{halign:'left'}}],['Fecha','Ficha','Apellidos y nombres',rg?'Total horas':'Horas','Firma']],body:(L.length?L:[{}]).map(p=>[rg?rango(p):fdate(p.fecha),p.ficha||'',p.nombre||'',p.horas||'',{content:'',img:p.firma}]),
+ headStyles:{...tsH().headStyles},bodyStyles:{minCellHeight:9},columnStyles:{0:{cellWidth:rg?40:22,halign:'center'},1:{cellWidth:18,halign:'center'},3:{cellWidth:rg?20:14,halign:'center'},4:{cellWidth:36}},didParseCell:c=>{if(c.section==='head'&&c.row.index===1){c.cell.styles.fillColor=TINT;c.cell.styles.textColor=MUTE}},didDrawCell:c=>{if(c.section==='body'&&c.cell.raw?.img)fitImg(doc,c.cell.raw.img,c.cell.x+1,c.cell.y+.6,c.cell.width-2,c.cell.height-1.2)}});return lastY(doc)}
 function secPdf(doc,y,title,text,minH=18){doc.autoTable({...tsH(),startY:y+3,head:[[{content:title,styles:{halign:'left'}}]],body:[[{content:text||'—',styles:{minCellHeight:minH,valign:'top',fontSize:8.4,cellPadding:2.4}}]],rowPageBreak:'auto'});return lastY(doc)}
-function signRow(doc,y,cells){const W=PW(doc),H=PH(doc);if(y+34>H-14){doc.addPage();y=16}const g=4,w=(W-24-g*(cells.length-1))/cells.length;
- cells.forEach((c,i)=>{const x=12+i*(w+g);doc.setDrawColor(...RULE);doc.setLineWidth(.25);doc.roundedRect(x,y,w,32,1.5,1.5);doc.setFillColor(...TINT);doc.rect(x+.2,y+.2,w-.4,5.6,'F');doc.setFont('helvetica','bold');doc.setFontSize(6.8);doc.setTextColor(...MUTE);doc.text(c.t.toUpperCase().replace(/:$/,''),x+2.5,y+3.9);
+function signRow(doc,y,cells,nota){const W=PW(doc),H=PH(doc);if(y+34>H-14){doc.addPage();y=16}const g=4,w=nota?90:(W-24-g*(cells.length-1))/cells.length;
+ if(nota){doc.setFont('helvetica','normal');doc.setFontSize(7.6);doc.setTextColor(...MUTE);doc.text(nota.split('\n'),12,y+14)}
+ cells.forEach((c,i)=>{const x=nota?W-12-w:12+i*(w+g);doc.setDrawColor(...RULE);doc.setLineWidth(.25);doc.roundedRect(x,y,w,32,1.5,1.5);doc.setFillColor(...TINT);doc.rect(x+.2,y+.2,w-.4,5.6,'F');doc.setFont('helvetica','bold');doc.setFontSize(6.8);doc.setTextColor(...MUTE);doc.text(c.t.toUpperCase().replace(/:$/,''),x+2.5,y+3.9);
   fitImg(doc,c.img,x+4,y+7,w-8,13);doc.setDrawColor(...MUTE);doc.line(x+6,y+21.5,x+w-6,y+21.5);doc.setTextColor(...INK);doc.setFontSize(7.8);doc.text(doc.splitTextToSize(c.n||'',w-6)[0]||'',x+w/2,y+25,{align:'center'});
   doc.setFont('helvetica','normal');doc.setFontSize(6.6);doc.setTextColor(...MUTE);doc.text(doc.splitTextToSize(c.r||'',w-6)[0]||'',x+w/2,y+28.2,{align:'center'});if(c.img&&c.f){doc.setFontSize(5.8);doc.text('Firmado digitalmente '+c.f,x+w/2,y+31,{align:'center'})}});doc.setTextColor(...INK);return y+35}
 function photosPdf(doc,d,title='REGISTRO FOTOGRÁFICO'){doc.addPage();let y=pdfHead(doc,title,[['OM',d.om||''],['Tag',d.tag||'']]);const W=(PW(doc)-24-4)/2,Hh=68;let i=0;
@@ -621,7 +768,7 @@ function photosPdf(doc,d,title='REGISTRO FOTOGRÁFICO'){doc.addPage();let y=pdfH
 const tagId=t=>{const x=eq(t);return String(t||'')+(x?.idEq?'  (ID '+x.idEq+')':'')};
 const supName=d=>P(d.supFirmo||d.sup)?.nombre||'';
 const fstamp=d=>d.aprobado?String(d.aprobado).split(',')[0]:'';
-const newDoc_=(o='p')=>new jspdf.jsPDF({orientation:o,unit:'mm',format:'a4'});
+const newDoc_=(o='p')=>UNO?(UNO.setPage(UNO.getNumberOfPages()),UNO.addPage('a4',o),UNO.hojasPropias=0,UNO):new jspdf.jsPDF({orientation:o,unit:'mm',format:'a4'});
 function dayPdf(f){if(!window.jspdf)return toast('No se cargó el generador de PDF');const av=live('avances').filter(a=>a.fecha===f);
  const sinAv=live('ordenes').filter(o=>o.estado!=='Cerrada'&&o.estado!=='Terminada'&&(o.fecha===f||o.estado==='En ejecución')&&!av.some(a=>a.om===o.om));
  if(!av.length&&!sinAv.length)return toast('No hay avances ni trabajos para esa fecha');
@@ -642,36 +789,36 @@ function dayPdf(f){if(!window.jspdf)return toast('No se cargó el generador de P
 
 const vals=o=>o==null||o===''?[]:typeof o==='object'?Object.values(o).flatMap(vals):[o];
 const PDF={
- avances(d){const doc=newDoc_();const x=eq(d.tag);let y=pdfHead(doc,'REPORTE DIARIO DE AVANCE',[['OM',d.om],['Fecha',fdate(d.fecha)]],d.estado);
+ avances(d){const doc=newDoc_();const x=eq(d.tag);let y=pdfHead(doc,'REPORTE DIARIO DE AVANCE',[['OM',d.om],['Fecha',fdate(d.fecha)],['Permiso de trabajo',d.permiso||'—']],d.estado);
   y=kv(doc,y,[[L('Centro'),V(S.config.centro),L('Tag'),V(tagId(d.tag)),L('Avance'),V((d.pct||0)+' %')],[L('Descripción'),{...V(d.desc),colSpan:5}],[L('Unidad'),{...V(d.unidad||x?.unidad||''),colSpan:3},L('Estado'),V(d.estadoOM)]],{0:{cellWidth:22},2:{cellWidth:18},4:{cellWidth:18}});
   y=persPdf(doc,d,y);y=secPdf(doc,y,'ACTIVIDADES REALIZADAS',d.actividades,36);y=secPdf(doc,y,'PENDIENTES / OBSERVACIONES',d.pendientes,14);
   signRow(doc,y+4,[{t:'Reportado por',img:d.personal[0]?.firma,n:d.personal[0]?.nombre,r:P(d.personal[0]?.ficha)?.puesto||'Técnico'},{t:'V°B° supervisor',img:d.estado==='aprobado'?d.firmaSup:null,n:d.estado==='aprobado'?(d.supN||supName(d)):'',r:S.config.area,f:d.estado==='aprobado'?fstamp(d):''}]);
   if(d.fotos.some(f=>f.src))photosPdf(doc,d);return doc},
- reportes(d){const doc=newDoc_();let y=pdfHead(doc,'REPORTE DE MANTENIMIENTO · ORDEN CORRECTIVA',[['OM',d.om],['Permiso',d.permiso||'—']],d.estado);
-  y=hdrTable(doc,y,d);y=persPdf(doc,d,y);
+ reportes(d){const doc=newDoc_();let y=pdfHead(doc,'REPORTE DE MANTENIMIENTO · ORDEN CORRECTIVA',[['OM',d.om],['Permiso de trabajo',d.permiso||'—']],d.estado);
+  y=hdrTable(doc,y,d);y=persPdf(doc,d,y,1);
   y=secPdf(doc,y,'ANTECEDENTES · SITUACIÓN ENCONTRADA',d.antecedentes,14);y=secPdf(doc,y,'ACTIVIDADES CORRECTIVAS EJECUTADAS',d.actividades,36);y=secPdf(doc,y,'RESULTADOS Y CONCLUSIONES',d.resultados,12);y=secPdf(doc,y,'RECOMENDACIONES',d.recomendaciones,12);
-  const sup=P(d.sup);const foot=y=>signRow(doc,y+4,[{t:'Elaborado por',n:sup?.nombre||'',r:sup?.puesto||''},{t:'Ejecutado por',img:d.personal[0]?.firma,n:d.personal[0]?.nombre||'',r:'Personal técnico'},{t:'Aprobado por',img:d.firmaSup,n:supName(d),r:S.config.area,f:fstamp(d)}]);foot(y);
+  const ap=P(d.supFirmo||d.sup),fi=ap?.ficha||d.supF;
+  signRow(doc,y+4,[{t:'Aprobado por',img:d.firmaSup,n:ap?.nombre||d.supN||'',r:[fi&&'Ficha '+fi,S.config.area].filter(Boolean).join(' · '),f:fstamp(d)}],'Elaborado y ejecutado por:\npersonal técnico listado al inicio de este reporte.');
   if(d.fotos.some(f=>f.src))photosPdf(doc,d);return doc},
- alin(d){const doc=newDoc_();let y=pdfHead(doc,'REPORTE DE ALINEAMIENTO Y METROLOGÍA DE EJES',[['OM',d.om],['Tag',d.tag]],d.estado);y=hdrTable(doc,y,d);y=persPdf(doc,d,y);
+ alin(d){const doc=newDoc_();let y=pdfHead(doc,'REPORTE DE ALINEAMIENTO Y METROLOGÍA DE EJES',[['OM',d.om],['Tag',d.tag],['Permiso de trabajo',d.permiso||'—']],d.estado);y=hdrTable(doc,y,d);y=persPdf(doc,d,y);
   const tol=num(d.tol)??0.05;const a=(p,n,chk)=>Array.from({length:n},(_,i)=>{const v=getP(d,p+'.'+i)??'';const nv=num(v);return{content:String(v),styles:{halign:'center',fontStyle:'bold',textColor:chk&&nv!=null&&Math.abs(nv)>tol?[200,30,30]:INK}}});
   const sub=c=>{if(c.section==='head'&&c.row.index>0){c.cell.styles.fillColor=TINT;c.cell.styles.textColor=MUTE}};
-  const las=d.laser,con=(...k)=>!las||k.some(x=>vals(getP(d,x)).length>0);
-  if(las)y=kv(doc,y+3,[[L('Informe láser'),V(las.nombre),L('Páginas'),V(las.paginas),L('Cargado'),V(las.fecha)]],{0:{cellWidth:26},2:{cellWidth:18},3:{cellWidth:12},4:{cellWidth:18},5:{cellWidth:44}});
-  const W2=91;if(con('runout','juegos','sal','dCubos','fijo','esf')){
+  const ap=P(d.supFirmo),fi=ap?.ficha||d.supF,firma=(y,nota)=>signRow(doc,y,[{t:'Aprobado por',img:d.firmas.apr,n:d.firmas.aprN||ap?.nombre||P(d.sup)?.nombre||'',r:[(fi||P(d.sup)?.ficha)&&'Ficha '+(fi||P(d.sup).ficha),S.config.area].filter(Boolean).join(' · '),f:fstamp(d)}],nota);
+  if(d.laser){y=secPdf(doc,y,'ALINEAMIENTO CON EQUIPO LÁSER','El alineamiento del presente equipo se realizó con un equipo de alineamiento láser. Se adjunta a este informe el reporte de alineamiento.',14);
+   if((d.obs||'').trim())y=secPdf(doc,y,'OBSERVACIONES Y RECOMENDACIONES',d.obs,12);firma(y+6,'Elaborado y ejecutado por:\npersonal técnico listado en este reporte.');
+   doc.hojasPropias=doc.getNumberOfPages();for(const f of d.fotos||[]){if(!f.src)continue;const p=doc.getImageProperties(f.src);doc.addPage('a4',p.width>p.height?'l':'p');fitImg(doc,f.src,0,0,PW(doc),PH(doc))}return doc}
+  const W2=91;
   doc.autoTable({...tsH(),startY:y+3,head:[[{content:'LECTURA DE DESVIACIONES EJE – ACOPLAMIENTO (mm)',colSpan:9,styles:{halign:'left'}}],[{content:'Runout',rowSpan:2},{content:'Equipo motriz',colSpan:4},{content:'Equipo conducido',colSpan:4}],['0°','90°','180°','270°','0°','90°','180°','270°']],didParseCell:sub,body:[['Excentricidad del eje',...a('runout.m.ee',4,1),...a('runout.b.ee',4,1)],['Excentricidad del cubo',...a('runout.m.ec',4,1),...a('runout.b.ec',4,1)],['Perpendicularidad del cubo',...a('runout.m.pc',4,1),...a('runout.b.pc',4,1)]],columnStyles:{0:{cellWidth:44}}});
   y=lastY(doc);
   doc.autoTable({...tsH(),startY:y+3,tableWidth:W2,head:[['Juegos / salientes','Motriz','Conducido']],body:[['Radial',...a('juegos.r',2)],['Axial',...a('juegos.a',2)],['Saliente cubo / eje',...a('sal',2)],['Distancia entre cubos',{...V(d.dCubos,{halign:'center'}),colSpan:2}],['Equipo fijo',{...V(d.fijo,{halign:'center'}),colSpan:2}]]});const y1=lastY(doc);
-  doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Esfuerzo de línea en eje de bomba',colSpan:3}],['','Succión','Descarga']],didParseCell:sub,body:[['Vertical (mm)',...[d.esf.vs,d.esf.vd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],['Horizontal (mm)',...[d.esf.hs,d.esf.hd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],[{content:'Máx. desviación en cualquier dirección: 0.05 mm (0.002")',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});y=Math.max(y1,lastY(doc))}
-  if(con('bridas')){
+  doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Esfuerzo de línea en eje de bomba',colSpan:3}],['','Succión','Descarga']],didParseCell:sub,body:[['Vertical (mm)',...[d.esf.vs,d.esf.vd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],['Horizontal (mm)',...[d.esf.hs,d.esf.hd].map(v=>({content:String(v??''),styles:{halign:'center',fontStyle:'bold',textColor:num(v)!=null&&Math.abs(num(v))>0.05?[200,30,30]:INK}}))],[{content:'Máx. desviación en cualquier dirección: 0.05 mm (0.002")',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});y=Math.max(y1,lastY(doc));
   const g=k=>{const v=(d.bridas[k]||[]).map(num).filter(x=>x!=null);return v.length?[Math.max(...v).toFixed(2),(Math.max(...v)-Math.min(...v)).toFixed(2)]:['','']};const[gsM,gsD]=g('gs'),[gdM,gdD]=g('gd');
-  doc.autoTable({...tsH(),startY:y+3,head:[[{content:'ALINEAMIENTO DE BRIDAS DE SUCCIÓN Y DESCARGA (mm)',colSpan:11,styles:{halign:'left'}}]],body:[[L('Diám. succión (in)'),{...V(d.bridas.dS),colSpan:4},{...L('Clase succión'),colSpan:2},{...V(d.bridas.cS),colSpan:4}],[L('Diám. descarga (in)'),{...V(d.bridas.dD),colSpan:4},{...L('Clase descarga'),colSpan:2},{...V(d.bridas.cD),colSpan:4}],[L('Punto'),...[1,2,3,4,5,6,7,8].map(i=>({...L(String(i)),styles:{...L('').styles,halign:'center'}})),L('Máx gap'),L('Máx Δ gap'.replace('Δ','delta'))],['Gap succión',...a('bridas.gs',8),V(gsM,{halign:'center'}),V(gsD,{halign:'center'})],['Gap descarga',...a('bridas.gd',8),V(gdM,{halign:'center'}),V(gdD,{halign:'center'})],[{content:'¿Los pernos de la brida de succión pasan libremente?',colSpan:9},{...V(d.bridas.ps,{halign:'center'}),colSpan:2}],[{content:'¿Los pernos de la brida de descarga pasan libremente?',colSpan:9},{...V(d.bridas.pd,{halign:'center'}),colSpan:2}]],columnStyles:{0:{cellWidth:34},...Object.fromEntries([1,2,3,4,5,6,7,8].map(i=>[i,{cellWidth:12}])),9:{cellWidth:28},10:{cellWidth:28}}});y=lastY(doc)}
-  if(con('al','pata')){
+  doc.autoTable({...tsH(),startY:y+3,head:[[{content:'ALINEAMIENTO DE BRIDAS DE SUCCIÓN Y DESCARGA (mm)',colSpan:11,styles:{halign:'left'}}]],body:[[L('Diám. succión (in)'),{...V(d.bridas.dS),colSpan:4},{...L('Clase succión'),colSpan:2},{...V(d.bridas.cS),colSpan:4}],[L('Diám. descarga (in)'),{...V(d.bridas.dD),colSpan:4},{...L('Clase descarga'),colSpan:2},{...V(d.bridas.cD),colSpan:4}],[L('Punto'),...[1,2,3,4,5,6,7,8].map(i=>({...L(String(i)),styles:{...L('').styles,halign:'center'}})),L('Máx gap'),L('Máx Δ gap'.replace('Δ','delta'))],['Gap succión',...a('bridas.gs',8),V(gsM,{halign:'center'}),V(gsD,{halign:'center'})],['Gap descarga',...a('bridas.gd',8),V(gdM,{halign:'center'}),V(gdD,{halign:'center'})],[{content:'¿Los pernos de la brida de succión pasan libremente?',colSpan:9},{...V(d.bridas.ps,{halign:'center'}),colSpan:2}],[{content:'¿Los pernos de la brida de descarga pasan libremente?',colSpan:9},{...V(d.bridas.pd,{halign:'center'}),colSpan:2}]],columnStyles:{0:{cellWidth:34},...Object.fromEntries([1,2,3,4,5,6,7,8].map(i=>[i,{cellWidth:12}])),9:{cellWidth:28},10:{cellWidth:28}}});y=lastY(doc);
   doc.autoTable({...tsH(),startY:y+3,tableWidth:W2,head:[['Alineamiento de ejes','Inicial (mm)','Final (mm)']],body:[['Radial horizontal',...a('al.rh',1),...a('al.rh',2,1).slice(1)],['Angular horizontal',...a('al.ah',1),...a('al.ah',2,1).slice(1)],['Radial vertical',...a('al.rv',1),...a('al.rv',2,1).slice(1)],['Angular vertical',...a('al.av',1),...a('al.av',2,1).slice(1)],[{content:'Tolerancia aplicada: '+tol+' mm · en rojo: fuera de tolerancia',colSpan:3,styles:{fontSize:6.8,textColor:MUTE}}]]});const y2=lastY(doc);
   doc.autoTable({...tsH(),startY:y+3,margin:{left:12+W2+4,right:12},head:[[{content:'Medición de pata coja (mm)',colSpan:5}],['N° pata','1','2','3','4']],didParseCell:sub,body:[['Sin lainas',...a('pata.sin',4)],['Con lainas',...a('pata.con',4)],['Lainas instaladas',...a('pata.lai',4)]]});y=Math.max(y2,lastY(doc));
-  doc.setFontSize(6.8);doc.setFont('helvetica','normal');doc.setTextColor(...MUTE);doc.text('Nota: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.',12,y+4);doc.setTextColor(...INK);y+=2}
+  doc.setFontSize(6.8);doc.setFont('helvetica','normal');doc.setTextColor(...MUTE);doc.text('Nota: solo se requieren 4 lecturas, igualmente espaciadas, en bridas de 3" o menores.',12,y+4);doc.setTextColor(...INK);y+=2;
   y=secPdf(doc,y+3,'OBSERVACIONES Y RECOMENDACIONES',d.obs,18);
-  signRow(doc,y+4,[{t:'Elaborado por',img:d.firmas.elab,n:d.firmas.elabN,r:'Técnico'},{t:'Revisado por',img:d.firmas.rev,n:d.firmas.revN},{t:'Aprobado por',img:d.firmas.apr,n:d.firmas.aprN||'',r:S.config.area,f:fstamp(d)}]);
-  if(las)(d.fotos||[]).forEach((f,i)=>{if(!f.src)return;const p=doc.getImageProperties(f.src);doc.addPage('a4',p.width>p.height?'l':'p');const yy=pdfHead(doc,'ANEXO · INFORME DE ALINEAMIENTO LÁSER',[['OM',d.om],['Tag',d.tag],['Hoja',`${i+1} de ${las.paginas}`]]);fitImg(doc,f.src,12,yy,PW(doc)-24,PH(doc)-yy-13)});return doc},
+  firma(y+4,'Elaborado y ejecutado por:\npersonal técnico listado al inicio de este reporte.');return doc},
  pedidos(d){const doc=newDoc_();let y=pdfHead(doc,'PEDIDO DE MATERIALES',[['OM',d.om||'—'],['Fecha',fdate(d.fecha)],['Almacén',d.almacen||'']],d.estado);const s=P(d.solicitante),ap=P(d.supId||d.supFirmo),x=eq(d.tag);
   y=kv(doc,y,[[L('Título'),{...V(d.titulo||d.desc||''),colSpan:3}],[L('Orden (OM)'),V(d.om),L('Fecha'),V(fdate(d.fecha))],[L('Tag del equipo'),V(tagId(d.tag)),L('Unidad / ubicación'),V(x?.unidad||d.ubicacion||'')],[L('Centro'),V(S.config.centro),L('Equipo'),V(x?.denom||'')]],{0:{cellWidth:28},2:{cellWidth:30}});
   const rows=d.items.map((it,i)=>[i+1,it.codigo||'',it.desc||'',it.um||'',it.cant||'',it.obs||'']);while(rows.length<Math.max(8,d.items.length))rows.push([rows.length+1,'','','','','']);
@@ -756,24 +903,27 @@ function copia(key,b,quedo,...otros){const it=[];for(const o of otros)for(const 
  if(it.length){COP=[{k:key,f:nowStamp(),it},...COP].slice(0,40);DB.set('copias',COP)}}
 /* Aplica una versión de la nube. Devuelve true si algo cambió en este teléfono. */
 function recibir(col,x){const key=col+':'+x.id,s=pk(col,fromRow('docs',x,null)),b=BASE[key];let r=S[col].find(q=>q.id===x.id);
+ if(x.data?.arch){if(!r)return false;if(!r._del&&isDirty(col,r))rescata(col,r);S[col].splice(S[col].indexOf(r),1);delete H[key];delete BASE[key];if(EDIT?.id===r.id){EDIT=null;vList(col)}return true} // su OM fue archivada
  if(!r){r={id:x.id};into(r,s);r._ts=x.updated_at;S[col].push(r);BASE[key]=s;H[key]=rh(col,r);return true}
  const l=pk(col,r),sucio=isDirty(col,r);let m=s;if(sucio&&!igual(l,s)){m=s.estado==='aprobado'&&!isSup(me())?s:m3(b,l,s,'',(+l.actualizado||0)>=(+s.actualizado||0));copia(key,b,m,l,s)}
  const cambia=!igual(l,m);if(cambia)into(r,m);r._ts=x.updated_at;BASE[key]=s;
  if(igual(m,s)){r._d=0;H[key]=rh(col,r)}else r._d=1;
  if(cambia&&EDIT?.id===r.id)redraw(col,r);return cambia}
 /* Paso único a la nueva huella: conserva qué estaba ya sincronizado, para no volver a subir versiones viejas */
-async function migraHash(){if(await DB.get('hashv')===2)return;
+async function migraHash(){const hv=await DB.get('hashv');if(hv!==3){if(S.config.sync)delete S.config.sync.docs;DB.set('config',S.config);DB.set('hashv',3)}if(hv>=2)return; // v10: vuelve a bajar todos los documentos una vez
  const viejo=(col,r)=>{const t=toRow(col,r);if(DOCS.includes(col)&&r.fotos)t.data.fotos=r.fotos.map(f=>({path:f.path||null,cap:f.cap||''}));return hsh(JSON.stringify(t))};
  for(const col of ['personal','activos','materiales','ordenes',...DOCS])for(const r of S[col]){const k=col+':'+r.id;if(!r._d&&H[k]===viejo(col,r)){H[k]=rh(col,r);if(DOCS.includes(col))BASE[k]=pk(col,r)}else delete H[k]}
- DB.set('hash',H);DB.set('base',BASE);DB.set('hashv',2)}
+ DB.set('hash',H);DB.set('base',BASE)}
 /* No redibujar la pantalla si la persona está escribiendo o con una ventana abierta */
 const ocupado=()=>!!EDIT||!!$('.modal')||$$('#app input,#app textarea').some(i=>i===document.activeElement||(!['checkbox','file','radio'].includes(i.type)&&i.value!==i.defaultValue));
 const dataURLtoBlob=u=>fetch(u).then(r=>r.blob());
 const blobToData=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
 function setSync(t){const e=$('#sync');if(e)e.textContent=t}
+/* Si la señal se cae a mitad de un envío, se corta y se reintenta; antes podía quedar esperando sin fin */
+function conLimite(u,o={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),/\/storage\//.test(String(u?.url||u))?90000:40000);o.signal?.addEventListener('abort',()=>c.abort());return fetch(u,{...o,signal:c.signal}).finally(()=>clearTimeout(t))}
 const Cloud={busy:false,timer:null,
  on(){return !!SB&&!!PROFILE?.activo&&!!PROFILE?.empresa_id},
- soon(){if(!this.on())return;if(this.busy){this.pend=1;return}clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),2500)},
+ soon(ms=2500){if(!this.on())return;if(this.busy){this.pend=1;return}clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),ms)},
  async loadProfile(){const{data:{user}}=await SB.auth.getUser();if(!user){PROFILE=null;return null}
   const{data,error}=await SB.from('profiles').select('*').eq('id',user.id).maybeSingle();if(error)throw error;PROFILE=data?{...data,email:user.email}:null;
   if(PROFILE){localStorage.setItem('mantto_prof',JSON.stringify(PROFILE))}return PROFILE},
@@ -786,10 +936,11 @@ const Cloud={busy:false,timer:null,
  async upFotos(col,r){let er=null;for(const[i,f]of[...(r.fotos||[])].entries()){if(f.path||!f.src||!f.src.startsWith('data:'))continue;const path=`${PROFILE.empresa_id}/${r.id}_${i}_${uid()}.jpg`;
   const{error}=await SB.storage.from('fotos').upload(path,await dataURLtoBlob(f.src),{contentType:'image/jpeg',upsert:false});if(error)er=error;else f.path=path}if(er)throw er},
 async pushDocs(col,dirty){let n=0;
+  const sf=dirty.filter(r=>sinSubir(col,r)).slice(0,100);if(sf.length){const{data}=await SB.from('docs').select('*').in('id',sf.map(r=>r.id)).eq('eliminado',true);for(const x of data||[])if(x.data?.arch){if(recibir(col,x))this.rec++;dirty=dirty.filter(r=>r.id!==x.id)}} // no subir fotos de una OM archivada
   for(const r of dirty)if(!r._del){try{await this.upFotos(col,r)}catch(e){console.warn('foto',e);this.fail++;this.lastErr='foto: '+(e.message||e)}}
   for(let i=0;i<dirty.length;i+=50){const part=dirty.slice(i,i+50);
    const{data:srv,error:e0}=await SB.from('docs').select('*').in('id',part.map(r=>r.id));if(e0)throw e0;
-   for(const r of part){const x=srv.find(q=>q.id===r.id);if(x&&recibir(col,x))this.rec++;const k=col+':'+r.id;
+   for(const r of part){const x=srv.find(q=>q.id===r.id);if(x&&recibir(col,x))this.rec++;if(x?.data?.arch)continue;const k=col+':'+r.id;
     const row=clon(toRow(col,r)),h=hsh(canon(row));if(!r._d&&H[k]===h)continue; // solo falta alguna foto o ya está igual
     const q=x?SB.from('docs').update(row).eq('id',r.id).eq('updated_at',x.updated_at):SB.from('docs').upsert([row],{onConflict:'id'});
     const{data,error}=await q.select('id,updated_at');
@@ -820,23 +971,32 @@ async pushDocs(col,dirty){let n=0;
   for(const t of PULL){let from=full?'1970-01-01':since[t]||'1970-01-01';for(let page=0;page<20;page++){
     const{data,error}=await SB.from(t).select('*').gt('updated_at',from).order('updated_at').limit(1000);if(error)throw error;if(!data.length)break;
     for(const x of data){if(t==='docs'){if(!S[x.tipo])continue;if(recibir(x.tipo,x))changed++;if(x.tipo==='avances'&&x.om)oms.add(x.om);continue}const col=t;const arr=S[col];let i=arr.findIndex(r=>r.id===x.id),force=0;
+     if(t==='ordenes'&&x.data?.ret){if(i>=0){delete H[col+':'+x.id];arr.splice(i,1);changed++}continue}
      if(i<0&&t==='activos'){const j=arr.findIndex(r=>!r._del&&norm(r.codigo)===norm(x.codigo));if(j>=0){// mismo TAG creado en otro equipo: se une con el de la nube
        const oid=arr[j].id;arr.forEach(r=>{if(r.padre_id===oid){r.padre_id=x.id}});const keep=isDirty(col,arr[j])&&(+arr[j].actualizado||0)>Date.parse(x.updated_at||0);arr[j].id=x.id;delete H[col+':'+oid];this.again=1;
-       if(keep){arr[j]._d=1;changed++;continue}i=j;force=1}}const old=i>=0?arr[i]:null;if(old&&!force&&canW(col)&&isDirty(col,old))continue;
+       if(keep){arr[j]._d=1;changed++;continue}i=j;force=1}}const old=i>=0?arr[i]:null;if(old&&!force&&canW(col)&&isDirty(col,old)&&!(x.data?.arch&&!old.arch))continue;
      const nr=fromRow(t,x,old);if(old&&!force&&igual(toRow(col,nr),toRow(col,old))){old._d=0;if(nr._ts)old._ts=nr._ts;H[col+':'+nr.id]=rh(col,old);continue}if(i>=0)arr[i]=nr;else arr.push(nr);H[col+':'+nr.id]=rh(col,nr);changed++}
     from=data.at(-1).updated_at;since[t]=from;if(data.length<1000)break}}
   if(changed||this.rec){COLS.forEach(k=>DB.set(k,S[k]));buildEqIndex()}DB.set('hash',H);DB.set('base',BASE);DB.set('config',S.config);
   if(isGestor(me()))oms.forEach(om=>syncOM(om));
   this.fetchFotos();return changed},
  async fetchFotos(){if(this.ff)return;this.ff=1;try{for(const col of DOCS)for(const r of S[col]){if(r._del)continue;let n=0;for(const f of[...(r.fotos||[])])if(f.path&&!f.src){try{const{data}=await SB.storage.from('fotos').download(f.path);if(data){f.src=await blobToData(data);n++}}catch(_){}}if(n){DB.set(col,S[col]);if(!$('.modal'))redraw(col,r)}}}finally{this.ff=0}},
- async sync(manual){if(!this.on()||this.busy)return;if(!navigator.onLine){setSync('Sin conexión · guardado en el teléfono');return}this.busy=true;this.pend=0;this.rec=0;clearTimeout(this.timer);setSync('Sincronizando…');
+ async archListo(){const{data,error}=await SB.rpc('archivo_listo');if(error&&!/PGRST202|42883/.test(error.code||''))throw error;return data===1},
+ async traeOM(om){const{data,error}=await SB.from('docs').select('*').eq('om',om).order('updated_at').limit(1000);if(error)throw error;for(const x of data)if(S[x.tipo])recibir(x.tipo,x);DOCS.forEach(c=>DB.set(c,S[c]));DB.set('hash',H);DB.set('base',BASE)},
+ async fotosDe(ds){let mal=0;for(const d of ds)for(const f of d.fotos||[])if(!f.src&&f.path){try{const{data}=await SB.storage.from('fotos').download(f.path);if(data)f.src=await blobToData(data);else mal++}catch(_){mal++}}else if(!f.src)mal++;return mal},
+ /* Devuelve las que no se pudieron borrar. Sin permiso, Supabase no da error: por eso se comprueba una por una */
+ async borraFotos(ps){const q=[];for(let i=0;i<ps.length;i+=100){const part=ps.slice(i,i+100);let ok=[];try{const{data}=await SB.storage.from('fotos').remove(part);ok=(data||[]).map(x=>x.name)}catch(_){}
+  for(const p of part){if(ok.includes(p))continue;const k=p.lastIndexOf('/');let sigue=true;try{const{data,error}=await SB.storage.from('fotos').list(p.slice(0,k),{search:p.slice(k+1)});sigue=!!error||(data||[]).some(x=>x.name===p.slice(k+1))}catch(_){}if(sigue)q.push(p)}}return q},
+ sync(manual){if(this.cur){this.sig=this.sig||this.cur.then(()=>{this.sig=null;return this.sync(manual)});return this.sig}
+  this.cur=this.sync1(manual).finally(()=>{this.cur=null});return this.cur},
+ async sync1(manual){if(!this.on())return;if(!navigator.onLine){setSync('Sin conexión · guardado en el teléfono');return}this.busy=true;this.pend=0;this.rec=0;clearTimeout(this.timer);setSync('Sincronizando…');
   try{this.again=0;let up=await this.push();await this.pullEmpresa();const down=(await this.pull())+this.rec;if(this.again){this.again=0;up+=await this.push()}S.config.lastSync=new Date().toLocaleString('es-PE');DB.set('config',S.config);const hh=new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});setSync(this.fail?`⚠ ${this.fail} registros sin subir · ${hh}`:'Sincronizado '+hh);
    if(manual)toast(this.fail?`Atención: ${this.fail} registros no se pudieron subir (${this.lastErr})`:`Sincronizado: ${up} enviados, ${down} recibidos`);if(down&&!ocupado())route()}
   catch(e){console.warn(e);setSync('Error de sincronización · reintentará');if(manual)toast('No se pudo sincronizar: '+(e.message||e))}finally{this.busy=false;if(this.pend)this.soon()}},
  live(){if(this.ch)return;this.ch=SB.channel('cambios').on('postgres_changes',{event:'*',schema:'public',table:'docs'},()=>this.soon()).on('postgres_changes',{event:'*',schema:'public',table:'ordenes'},()=>this.soon()).subscribe()},
  async logout(){try{await SB.auth.signOut()}catch(_){}localStorage.removeItem('mantto_prof');PROFILE=null;
   const m=modal(`<p>Sesión cerrada. ¿Borrar también los datos guardados en este teléfono?</p><div class="row"><button data-a="n">Conservar</button><button class="p" data-a="y">Borrar datos del teléfono</button></div>`);
-  m.onclick=e=>{const a=e.target.dataset.a;if(a==='y'){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])});H={};BASE={};COP=[];DB.set('hash',H);DB.set('base',BASE);DB.set('copias',COP)}if(a){m.remove();authScreen()}}}};
+  m.onclick=e=>{const a=e.target.dataset.a;if(a==='y'){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])});H={};BASE={};COP=[];RES=[];DB.set('rescate',RES);DB.set('hash',H);DB.set('base',BASE);DB.set('copias',COP)}if(a){m.remove();authScreen()}}}};
 
 /* --- Pantallas de acceso --- */
 function shell(on){$('header').style.display=on?'':'none';$('#nav').style.display=on?'':'none';document.body.style.paddingBottom=on?'':'0'}
@@ -865,7 +1025,7 @@ function pendingScreen(){shell(false);app().innerHTML=`<div style="max-width:480
 async function afterLogin(){try{await Cloud.loadProfile()}catch(e){const c=localStorage.getItem('mantto_prof');if(c)PROFILE=JSON.parse(c)}
  if(!PROFILE)return authScreen();if(!PROFILE.empresa_id)return onboardScreen();if(!PROFILE.activo)return pendingScreen();
  if(S.config.empresaId!==PROFILE.empresa_id){const keep=!S.config.empresaId&&PROFILE.rol==='ADMIN';if(!keep){COLS.forEach(k=>{S[k]=DEF[k]();DB.set(k,S[k])})}H={};BASE={};DB.set('hash',H);DB.set('base',BASE);S.config.sync={}}S.config.empresaId=PROFILE.empresa_id;DB.set('config',S.config);
- shell(true);fillWho();Cloud.live();addEventListener('online',()=>Cloud.sync());if(!afterLogin.iv)afterLogin.iv=setInterval(()=>Cloud.sync(),60000);
+ shell(true);fillWho();Cloud.live();if(!afterLogin.iv){addEventListener('online',()=>Cloud.sync());addEventListener('focus',()=>Cloud.soon(300));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')Cloud.soon(300);else flush().then(()=>{if(Cloud.on()&&[...DOCS,'ordenes'].some(c=>canW(c)&&S[c].some(r=>isDirty(c,r))))Cloud.sync()})})}if(!afterLogin.iv)afterLogin.iv=setInterval(()=>Cloud.sync(),60000);
  route();await Cloud.sync();if(!ocupado())route()}
 
 
@@ -878,11 +1038,18 @@ function migrate(){let ch=false;
  for(const p of S.personal)if(p.cargo&&!p.rol){p.rol=p.cargo==='COOR'?'SUP':p.cargo;delete p.cargo;ch=true}
  for(const o of S.ordenes){if(o.estado==='Abierta'){o.estado='Programada';ch=true}if(o.tecnicos?.length){const t=o.tecnicos.map(x=>{const p=S.personal.find(y=>y.id===x);return p?.ficha||x});if(t.join()!==o.tecnicos.join()){o.tecnicos=t;ch=true}}}
  if(ch){DB.set('personal',S.personal);DB.set('ordenes',S.ordenes)}}
-async function boot(){await DB.open();for(const k of COLS){const v=await DB.get(k);S[k]=v??DEF[k]()}H=(await DB.get('hash'))||{};BASE=(await DB.get('base'))||{};COP=(await DB.get('copias'))||[];
+/* Busca versiones nuevas aunque la app quede abierta todo el día (típico en computadora) */
+const VER='11';
+function actualizador(){if(!('serviceWorker'in navigator)||window.top!==window.self||!(location.protocol==='https:'||location.hostname==='localhost'))return;const sw=navigator.serviceWorker,habia=!!sw.controller;let ya=0;
+ const recarga=async()=>{await flush();location.reload()};
+ sw.addEventListener('controllerchange',()=>{if(!habia||ya)return;ya=1;if(!ocupado())return recarga();
+  const b=document.createElement('div');b.id='nuevaVer';b.className='card row';b.style.cssText='position:fixed;left:12px;right:12px;bottom:90px;z-index:25;max-width:520px;margin:0 auto;border-color:var(--acc)';b.innerHTML='<span style="flex:1"><b>Hay una versión nueva de la app.</b> Lo escrito ya está guardado.</span><button class="p">Actualizar</button>';$('button',b).onclick=recarga;document.body.append(b)});
+ sw.register('sw.js',{updateViaCache:'none'}).then(r=>{actualizador.reg=r;const v=()=>r.update().catch(()=>{});setInterval(v,1800000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')v()})}).catch(()=>{})}
+async function boot(){await DB.open();for(const k of COLS){const v=await DB.get(k);S[k]=v??DEF[k]()}H=(await DB.get('hash'))||{};BASE=(await DB.get('base'))||{};COP=(await DB.get('copias'))||[];RES=(await DB.get('rescate'))||[];
  await migraHash();recuperaDiario();migrate();buildEqIndex();addEventListener('hashchange',route);
- if('serviceWorker'in navigator&&window.top===window.self&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+ actualizador();
  if(CFG.supabaseUrl&&CFG.supabaseKey&&!window.supabase)await new Promise(r=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';sc.onload=sc.onerror=r;document.head.append(sc)});
- if(CFG.supabaseUrl&&CFG.supabaseKey&&window.supabase){SB=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true}});
+ if(CFG.supabaseUrl&&CFG.supabaseKey&&window.supabase){SB=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true},global:{fetch:conLimite}});
   const{data:{session}}=await SB.auth.getSession().catch(()=>({data:{}}));
   if(session)return afterLogin();
   const c=localStorage.getItem('mantto_prof');if(c&&!navigator.onLine){PROFILE=JSON.parse(c);shell(true);brand();fillWho();return route()}
